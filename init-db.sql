@@ -1,0 +1,1 @@
+-- PostgreSQL schema is created by the SQLAlchemy models in each service.

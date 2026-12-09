@@ -1,0 +1,12 @@
+fastapi
+uvicorn[standard]
+sqlalchemy
+psycopg[binary]
+pymongo
+pydantic
+httpx
+PyJWT
+requests
+python-multipart
+
+tzdata

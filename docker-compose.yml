@@ -1,0 +1,157 @@
+services:
+  postgres_db:
+    image: postgres:15-alpine
+    container_name: port_postgres
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-admin}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-password123}
+      POSTGRES_DB: ${POSTGRES_DB:-port_customs_db}
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./init-db.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-admin} -d ${POSTGRES_DB:-port_customs_db}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    networks: [port_network]
+
+  mongo_db:
+    image: mongo:7
+    container_name: port_mongo
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_USER:-admin}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_PASSWORD:-password123}
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongodata:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    networks: [port_network]
+
+  auth_service:
+    build: ./auth_service
+    ports: ["8003:8003"]
+    environment:
+      JWT_SECRET: ${JWT_SECRET:-super-secret-port-key-2026}
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-super-secret-internal-key-123}
+      FIRST_ADMIN_USERNAME: ${FIRST_ADMIN_USERNAME:-port_admin}
+      FIRST_ADMIN_EMAIL: ${FIRST_ADMIN_EMAIL:-admin@port.sd}
+      FIRST_ADMIN_PASSWORD: ${FIRST_ADMIN_PASSWORD:-ChangeMe@12345}
+      ACCESS_TOKEN_EXPIRE_MINUTES: ${ACCESS_TOKEN_EXPIRE_MINUTES:-20}
+      POSTGRES_AUTH_URL: postgresql+psycopg://${POSTGRES_USER:-admin}:${POSTGRES_PASSWORD:-password123}@postgres_db:5432/${POSTGRES_DB:-port_customs_db}
+    depends_on:
+      postgres_db: {condition: service_healthy}
+    networks: [port_network]
+
+  manifest_service:
+    build: ./manifest_service
+    ports: ["8000:8000"]
+    environment:
+      MANIFEST_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-admin}:${POSTGRES_PASSWORD:-password123}@postgres_db:5432/${POSTGRES_DB:-port_customs_db}
+      INSPECTION_SERVICE_URL: http://inspection_service:8001
+      CUSTOMS_SERVICE_URL: http://customs_service:8002
+      AUTH_SERVICE_URL: http://auth_service:8003
+      JWT_SECRET: ${JWT_SECRET:-super-secret-port-key-2026}
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-super-secret-internal-key-123}
+    depends_on:
+      postgres_db: {condition: service_healthy}
+      mongo_db: {condition: service_healthy}
+    networks: [port_network]
+
+  inspection_service:
+    build: ./inspection_service
+    ports: ["8001:8001"]
+    environment:
+      MONGO_URL: mongodb://${MONGO_USER:-admin}:${MONGO_PASSWORD:-password123}@mongo_db:27017/?authSource=admin
+      CUSTOMS_SERVICE_URL: http://customs_service:8002
+      JWT_SECRET: ${JWT_SECRET:-super-secret-port-key-2026}
+      UPLOAD_DIR: /app/uploads/inspections
+    volumes:
+      - inspection_uploads:/app/uploads/inspections
+    depends_on:
+      mongo_db: {condition: service_healthy}
+    networks: [port_network]
+
+  customs_service:
+    build: ./customs_service
+    ports: ["8002:8002"]
+    environment:
+      CUSTOMS_DB_URL: postgresql+psycopg://${POSTGRES_USER:-admin}:${POSTGRES_PASSWORD:-password123}@postgres_db:5432/${POSTGRES_DB:-port_customs_db}
+      MONGO_URL: mongodb://${MONGO_USER:-admin}:${MONGO_PASSWORD:-password123}@mongo_db:27017/?authSource=admin
+      JWT_SECRET: ${JWT_SECRET:-super-secret-port-key-2026}
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-super-secret-internal-key-123}
+      REPORTS_SERVICE_URL: http://reports_service:8005
+      MANIFEST_SERVICE_URL: http://manifest_service:8000
+      INSPECTION_SERVICE_URL: http://inspection_service:8001
+      NOTIFICATION_SERVICE_URL: http://notification_service:8004
+    volumes:
+      - finance_uploads:/app/uploads/finance
+      - permit_uploads:/app/uploads/permits
+    depends_on:
+      postgres_db: {condition: service_healthy}
+      mongo_db: {condition: service_healthy}
+      notification_service: {condition: service_started}
+    networks: [port_network]
+
+  notification_service:
+    build: ./notification_service
+    ports: ["8004:8004"]
+    environment:
+      MONGO_URL: mongodb://${MONGO_USER:-admin}:${MONGO_PASSWORD:-password123}@mongo_db:27017/?authSource=admin
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USERNAME: ${SMTP_USERNAME:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-super-secret-internal-key-123}
+    depends_on:
+      mongo_db: {condition: service_healthy}
+    networks: [port_network]
+
+  reports_service:
+    build: ./reports_service
+    ports: ["8005:8005"]
+    environment:
+      MONGO_URL: mongodb://${MONGO_USER:-admin}:${MONGO_PASSWORD:-password123}@mongo_db:27017/?authSource=admin
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-super-secret-internal-key-123}
+    depends_on:
+      mongo_db: {condition: service_healthy}
+    networks: [port_network]
+
+  api_gateway:
+    build: ./api_gateway
+    ports: ["8080:8080"]
+    environment:
+      JWT_SECRET: ${JWT_SECRET:-super-secret-port-key-2026}
+      MANIFEST_SERVICE_URL: http://manifest_service:8000
+      INSPECTION_SERVICE_URL: http://inspection_service:8001
+      CUSTOMS_SERVICE_URL: http://customs_service:8002
+      AUTH_SERVICE_URL: http://auth_service:8003
+      NOTIFICATION_SERVICE_URL: http://notification_service:8004
+      REPORTS_SERVICE_URL: http://reports_service:8005
+    depends_on:
+      - auth_service
+      - manifest_service
+      - inspection_service
+      - customs_service
+      - notification_service
+      - reports_service
+    networks: [port_network]
+
+volumes:
+  pgdata:
+  mongodata:
+  inspection_uploads:
+  finance_uploads:
+  permit_uploads:
+
+networks:
+  port_network:
+    driver: bridge
