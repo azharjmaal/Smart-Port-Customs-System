@@ -59,7 +59,7 @@ def roles_allowed(*allowed: str):
 
 async def proxy(request: Request, base_url: str, target_path: str, user: dict | None = None):
     url = f"{base_url.rstrip('/')}/{target_path.lstrip('/')}" if target_path else base_url.rstrip("/") + "/"
-    headers = {k: v for k, v in request.headers.items() if k.lower() not in {"host", "content-length", "connection"}}
+    headers = {k: v for k, v in request.headers.items() if k.lower() not in {"host", "content-length", "connection", "accept-encoding"}}
     if user:
         # HTTP header values must be ASCII. User names/departments may be Arabic,
         # so percent-encode them before forwarding to downstream services.
