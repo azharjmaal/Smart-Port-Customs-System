@@ -1,0 +1,288 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+
+  <title>نظام إدارة الموانئ والجمارك</title>
+
+  <meta name="description" content="نظام إدارة الموانئ والجمارك والتفتيش" />
+
+  <link rel="stylesheet" href="/src/style.css" />
+</head>
+
+<body>
+
+  <!-- شاشة تسجيل الدخول -->
+  <section id="login-screen" class="login-wrapper">
+
+    <div class="login-story"><div class="login-story-copy"><span class="eyebrow">SMART PORT OPERATIONS</span><h1>بوابة ذكية<br>لإدارة الموانئ والجمارك</h1><p>منصة موحدة لمتابعة الشحنات والتفتيش والإجراءات الجمركية والإفراج.</p><div class="login-story-pills"><span>إدارة المنافيست</span><span>التفتيش</span><span>التخليص والإفراج</span></div></div></div>
+    <form id="login-form" class="login-card">
+
+      <div class="login-logo">
+        <h2>⚓ نظام الموانئ والجمارك</h2>
+        <p class="hint">Smart Port & Customs System</p>
+      </div>
+
+      <hr />
+
+      <h3>تسجيل الدخول</h3>
+
+      <p class="hint">
+        أدخل بيانات الدخول للوصول إلى النظام
+      </p>
+
+      <label for="username">اسم المستخدم</label>
+      <input
+        type="text"
+        id="username"
+        placeholder="أدخل اسم المستخدم"
+        autocomplete="username"
+        required
+      />
+
+      <label for="password">كلمة المرور</label>
+
+<div class="password-wrapper">
+  <input
+    type="password"
+    id="password"
+    placeholder="أدخل كلمة المرور"
+    autocomplete="current-password"
+    required
+  />
+
+  <button
+    type="button"
+    id="toggle-password"
+    class="toggle-password"
+    aria-label="إظهار كلمة المرور"
+  >
+    👁️
+  </button>
+</div>
+
+      <small
+        id="login-error"
+        class="error-msg"
+        style="display: none;"
+        role="alert"
+      >
+        اسم المستخدم أو كلمة المرور غير صحيحة
+      </small>
+
+      <button type="submit" class="primary-btn">
+        تسجيل الدخول
+      </button>
+
+      <p class="hint">
+        نظام إلكتروني لإدارة العمليات الجمركية والمينائية
+      </p>
+
+    </form>
+  </section>
+
+
+  <!-- النظام الرئيسي -->
+  <div id="main-layout" class="layout" style="display: none;">
+
+    <!-- القائمة الجانبية -->
+    <aside class="sidebar">
+
+      <div class="system-brand">
+        <h2>⚓ الموانئ والجمارك</h2>
+        <small>Smart Port System</small>
+      </div>
+
+      <div id="user-badge" class="user-badge"></div>
+      <small id="data-sync-status" class="data-sync-status">البيانات محدثة</small>
+      <form id="unified-search-form" class="unified-search-form"><input id="unified-search-input" placeholder="بحث بالمعرف الموحد أو رقم الإفراج FR-..." required aria-label="بحث بالمعرف الموحد"><button type="submit">بحث</button></form>
+      <a href="/notifications" data-link class="notification-shortcut" id="notification-shortcut"><span>✉️ خدمة الرسائل</span><span id="notification-count" class="notification-count" hidden>0</span></a>
+
+      <div class="sidebar-section">
+        <small class="sidebar-title">القائمة الرئيسية</small>
+
+        <ul>
+
+          
+<li>
+  <a href="/inspection" data-link>
+    🔍 إدارة التفتيش
+  </a>
+  <ul class="sidebar-submenu"><li><a href="/inspection-register" data-link>📚 سجل المعاينات</a></li></ul>
+</li>
+
+<li class="sidebar-parent customs-menu">
+  <details open>
+    <summary>🏛️ إدارة الجمارك</summary>
+    <ul class="sidebar-submenu">
+      <li><a href="/" data-link>📊 لوحة إدارة الجمارك</a></li>
+      <li><a href="/customs-permits" data-link>📋 إدارة التصاريح</a></li>
+      <li><a href="/customs-assessment" data-link>💰 التعريفة والتقييم</a></li>
+      <li><a href="/customs-accounts" data-link>🧾 الحسابات الجمركية</a></li>
+      <li><a href="/general-review" data-link>🏢 المراجعة العامة والإفراج</a></li>
+    </ul>
+  </details>
+</li>
+
+<li class="sidebar-parent port-menu">
+  <details open>
+    <summary>🚢 إدارة الميناء</summary>
+    <ul class="sidebar-submenu">
+      <li><a href="/port" data-link>لوحة إدارة الميناء</a></li>
+      <li><a href="/manifest" data-link>📄 إدارة المانيفست</a></li>
+      <li><a href="/shipment" data-link>📦 إدارة الشحنات</a></li>
+      <li><a href="/voyages" data-link>🛳️ جدول الرحلات البحرية</a></li>
+    </ul>
+  </details>
+</li>
+
+<li>
+  <a href="/accounts" data-link>💳 إدارة الحسابات</a>
+</li>
+
+<li>
+  <a href="/users" data-link>
+    👥 إدارة المستخدمين
+  </a>
+</li>
+
+<li>
+  <a href="/shipment-archive" data-link>🗂️ الأرشيف الإلكتروني للشحنات</a>
+
+  <a href="/activity-logs" data-link>
+    📋 سجل النشاط
+  </a>
+</li>
+
+<li>
+  <a href="/reports" data-link>
+    📊 التقارير
+  </a>
+</li>
+
+<li>
+  <a href="/notifications" data-link>
+    ✉️ خدمة الرسائل
+  </a>
+</li>
+
+        </ul>
+      </div>
+
+      <a href="/profile" data-link class="notification-shortcut" id="profile-shortcut"><span>👤 الملف الشخصي</span></a>
+
+      <button id="logout-btn" class="logout-btn">
+        تسجيل الخروج
+      </button>
+
+    </aside>
+
+
+    <!-- منطقة عرض الصفحات -->
+    <main id="app-content">
+
+    </main>
+
+  </div>
+
+  <div class="search-results-overlay" id="search-results-overlay" style="display:none" role="dialog" aria-modal="true"><div class="search-results-card"><div class="panel-heading"><h3>نتائج البحث الموحد</h3><button type="button" id="close-search-results" class="secondary-btn">إغلاق</button></div><div id="search-results-content"></div></div></div>
+  <div class="session-warning" id="session-warning" style="display:none" role="dialog" aria-modal="true" aria-labelledby="session-warning-title">
+    <div class="session-warning-card"><h3 id="session-warning-title">ستنتهي جلستك قريباً</h3><p>لم يتم رصد نشاط منك. هل تريد الاستمرار في العمل؟</p><div class="session-warning-actions"><button type="button" id="extend-session" class="primary-btn">متابعة الجلسة</button><button type="button" id="end-session" class="secondary-btn">تسجيل الخروج</button></div></div>
+  </div>
+
+  <!-- نافذة إضافة مستخدم جديد -->
+  <div class="modal-overlay" id="add-user-modal" style="display: none;">
+    <div class="modal-box">
+      <div class="panel-heading">
+        <h3>إضافة مستخدم جديد</h3>
+
+        <button type="button" class="secondary-btn" data-action="close-user-modal">
+          إغلاق
+        </button>
+      </div>
+
+      <form id="add-user-form" class="manifest-form">
+        <label>اسم المستخدم</label>
+        <input type="text" name="username" required>
+
+        <label>البريد الإلكتروني</label>
+        <input type="email" name="email" required>
+
+       <label for="add-user-password">كلمة المرور</label>
+<input
+  type="password"
+  id="add-user-password"
+  name="password"
+  placeholder="أدخل كلمة المرور"
+  required
+/>
+<button type="button" class="secondary-btn" id="toggle-add-user-password">إظهار كلمة المرور</button>
+
+
+
+        <label>الدور الوظيفي</label>
+        <select name="role" required>
+          <option value="">اختر الدور</option>
+          <option value="customs-officer">المخلّص الجمركي</option>
+          <option value="inspector">مفتش الجمارك</option>
+          <option value="port">موظف الميناء</option>
+          <option value="accountant">محاسب</option>
+          <option value="admin">مدير النظام</option>
+        </select>
+
+        <button type="submit" class="primary-btn">
+          حفظ المستخدم
+        </button>
+      </form>
+    </div>
+  </div>
+
+  <!-- نافذة تعديل المستخدم -->
+<div class="modal-overlay" id="edit-user-modal" style="display: none;">
+  <div class="modal-box">
+    <div class="panel-heading">
+      <h3>تعديل بيانات المستخدم</h3>
+      <button type="button" class="secondary-btn" data-action="close-edit-modal">
+        إغلاق
+      </button>
+    </div>
+
+    <form id="edit-user-form" class="manifest-form">
+
+      <input type="hidden" name="oldUsername">
+
+      <label>اسم المستخدم</label>
+      <input type="text" name="username" required>
+
+      <label>البريد الإلكتروني</label>
+      <input type="email" name="email" required>
+
+        <label>الدور الوظيفي</label>
+      <select name="role" required>
+        <option value="customs-officer">المخلّص الجمركي</option>
+        <option value="inspector">مفتش الجمارك</option>
+        <option value="port">موظف الميناء</option>
+        <option value="accountant">محاسب</option>
+        <option value="admin">مدير النظام</option>
+      </select>
+
+      <label>حالة الحساب</label>
+      <select name="is_active" required>
+        <option value="true">نشط</option>
+        <option value="false">معطّل</option>
+      </select>
+
+      <button type="submit" class="primary-btn">
+        حفظ التعديلات
+      </button>
+
+    </form>
+  </div>
+</div>
+
+  <!-- تشغيل النظام -->
+  <script type="module" src="/src/main.ts"></script>
+
+</body>
+</html>
