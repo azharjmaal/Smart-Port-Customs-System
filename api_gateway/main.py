@@ -110,8 +110,12 @@ async def root():
 # Authentication endpoints: login/register are public; user administration is admin-only.
 @app.api_route("/auth/login", methods=["POST"])
 @app.api_route("/auth/register", methods=["POST"])
-async def public_auth(request: Request):
-    return await proxy(request, SERVICES["auth"], f"auth/{request.url.path.removeprefix('/auth/')}")
+async def public_auth(request: Request, body: dict):
+    return await proxy(
+        request,
+        SERVICES["auth"],
+        f"auth/{request.url.path.removeprefix('/auth/')}"
+    )
 
 @app.api_route("/auth/users", methods=["GET", "POST"], dependencies=[Depends(roles_allowed("Admin"))])
 async def auth_users(request: Request):
