@@ -1812,6 +1812,7 @@ function performLogout(reason = 'manual'): void {
 function markUserActivity(): void {
   if (!getUser()) return;
   lastUserActivity = Date.now();
+  localStorage.setItem('smartport_last_activity', String(lastUserActivity)); // shared between tabs
   if (inactivityWarningShown) { const warning = document.getElementById('session-warning'); if (warning) warning.style.display = 'none'; inactivityWarningShown = false; }
 }
 // Background refresh must not redraw the page while a form holds unsaved input.
@@ -1829,7 +1830,8 @@ function startInactivityMonitor(): void {
   activeEvents.forEach(name => document.addEventListener(name, markUserActivity, {passive:true}));
   inactivityInterval = window.setInterval(() => {
     if (!getUser()) return;
-    const idle = Date.now() - lastUserActivity;
+    // Activity in any tab counts, so a forgotten tab does not sign out the one in use.
+    const idle = Date.now() - Math.max(lastUserActivity, Number(localStorage.getItem('smartport_last_activity')) || 0);
     const warning = document.getElementById('session-warning');
     if (idle >= INACTIVITY_MS) performLogout('timeout');
     else if (idle >= INACTIVITY_MS - WARNING_MS && !inactivityWarningShown) { inactivityWarningShown = true; if (warning) warning.style.display = 'flex'; }
@@ -2957,4 +2959,9 @@ document.addEventListener('click', event => {
   const button = document.getElementById('mobile-menu-btn');
   if (element.closest('#mobile-menu-btn')) button?.setAttribute('aria-expanded', String(sidebar?.classList.toggle('menu-open')));
   else if (element.closest('.sidebar a[data-link]')) { sidebar?.classList.remove('menu-open'); button?.setAttribute('aria-expanded', 'false'); window.scrollTo(0, 0); }
+});
+
+// Signing in or out in another tab: reload so this tab never shows the previous account's screens.
+window.addEventListener('storage', event => {
+  if (event.key === 'auth_user' && event.oldValue !== event.newValue) window.location.reload();
 });
