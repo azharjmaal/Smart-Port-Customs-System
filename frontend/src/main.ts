@@ -33,12 +33,7 @@ function mapBackendRole(role: string): Role | null {
 }
 
 // الاتصال المركزي بالـ Backend
-const API_BASE_URL = (
-  import.meta.env.VITE_API_BASE_URL ||
-  (import.meta.env.PROD
-    ? 'https://smartport-api-gateway.onrender.com'
-    : 'http://localhost:8080')
-).replace(/\/$/, '');
+const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || (import.meta.env.PROD ? 'https://smartport-api-gateway.onrender.com' : 'http://localhost:8080')).replace(/\/$/, '');
 const api = axios.create({
   baseURL: API_BASE_URL,
   // Long enough for a sleeping free-plan server to wake up (about a minute).
@@ -84,6 +79,7 @@ function requireAuthHeaders(): Record<string, string> {
   if (!token) throw new Error('انتهت جلسة الدخول أو لم يتم تحميل رمز المصادقة. سجّلي الدخول مجدداً ثم أعيدي المحاولة.');
   return { Authorization: `Bearer ${token}` };
 }
+
 // سجل نشاط المستخدمين
 interface ActivityLog {
   id: string;
@@ -1800,7 +1796,13 @@ function markUserActivity(): void {
   lastUserActivity = Date.now();
   if (inactivityWarningShown) { const warning = document.getElementById('session-warning'); if (warning) warning.style.display = 'none'; inactivityWarningShown = false; }
 }
-window.setInterval(() => { if (getUser() && window.location.pathname === '/voyages') router(); }, 60000);
+// Background refresh must not redraw the page while a form holds unsaved input.
+let formDirty = false;
+const markFormDirty = (event: Event) => { if ((event.target as HTMLElement).closest?.('form')) formDirty = true; };
+document.addEventListener('input', markFormDirty, true);
+document.addEventListener('change', markFormDirty, true);
+document.addEventListener('reset', () => { formDirty = false; }, true);
+window.setInterval(() => { if (getUser() && !formDirty && window.location.pathname === '/voyages') router(); }, 60000);
 
 function startInactivityMonitor(): void {
   if (inactivityInterval) window.clearInterval(inactivityInterval);
@@ -1832,6 +1834,7 @@ function startInactivityMonitor(): void {
 }
 
 function router(): void {
+  formDirty = false;
   const user = getUser();
   const loginEl = document.getElementById('login-screen') as HTMLElement | null;
   const mainEl = document.getElementById('main-layout') as HTMLElement | null;
@@ -2856,7 +2859,7 @@ document.addEventListener('change', (event) => {
 // تشغيل النظام واستعادة الجلسة المحفوظة عند فتح الصفحة
 router();
 // Refresh operational records periodically; background polling does not reset inactivity timer.
-window.setInterval(() => { if (getUser() && !operationalDataLoading) { const active = document.activeElement as HTMLElement | null; const editing = !!active && ['INPUT', 'TEXTAREA', 'SELECT'].includes(active.tagName); const modalOpen = Array.from(document.querySelectorAll<HTMLElement>('.modal-overlay')).some(el => getComputedStyle(el).display !== 'none'); operationalDataLoaded = false; void loadOperationalData().then(() => { updateNotificationBadge(); if (!editing && !modalOpen) router(); }); } }, 5000);
+window.setInterval(() => { if (getUser() && !operationalDataLoading) { const active = document.activeElement as HTMLElement | null; const editing = !!active && ['INPUT', 'TEXTAREA', 'SELECT'].includes(active.tagName); const modalOpen = Array.from(document.querySelectorAll<HTMLElement>('.modal-overlay')).some(el => getComputedStyle(el).display !== 'none'); operationalDataLoaded = false; void loadOperationalData().then(() => { updateNotificationBadge(); if (!editing && !modalOpen && !formDirty) router(); }); } }, 5000);
 
 // JWT renewal is handled only by startInactivityMonitor to avoid concurrent refresh requests.
 
