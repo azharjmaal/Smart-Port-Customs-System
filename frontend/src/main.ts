@@ -31,26 +31,26 @@ function mapBackendRole(role: string): Role | null {
 
   return roles[role] ?? null;
 }
-
 // الاتصال المركزي بالـ Backend
 const api = axios.create({
-  baseURL: 'http://localhost:8080'
+  baseURL: 'https://smartport-api-gateway.onrender.com'
 });
 
 // إرسال التوكن تلقائياً مع الطلبات
 api.interceptors.request.use((config) => {
   const token = localStorage.getItem('auth_token');
   if (token) {
-    // AxiosHeaders.set is reliable for both plain-object and AxiosHeaders configs.
     if (typeof (config.headers as any)?.set === 'function') {
       (config.headers as any).set('Authorization', `Bearer ${token}`);
     } else {
-      (config.headers as any) = { ...(config.headers as any || {}), Authorization: `Bearer ${token}` };
+      (config.headers as any) = {
+        ...(config.headers as any || {}),
+        Authorization: `Bearer ${token}`
+      };
     }
   }
   return config;
 });
-
 api.interceptors.response.use((response) => response, (error) => {
   if (error?.response?.status === 401 && localStorage.getItem('auth_user')) {
     localStorage.removeItem('auth_user');
