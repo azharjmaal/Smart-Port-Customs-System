@@ -34,35 +34,42 @@ models.Base.metadata.create_all(bind=engine)
 with engine.begin() as conn:
     existing = {row[1] for row in conn.execute(text("PRAGMA table_info(cargo)"))} if engine.dialect.name == "sqlite" else set()
     if engine.dialect.name == "postgresql":
-        columns = {"vessel":"VARCHAR", "voyage":"VARCHAR", "agent":"VARCHAR", "eta":"VARCHAR", "reception_port":"VARCHAR", "origin_port":"VARCHAR", "destination":"VARCHAR", "shipping_date":"VARCHAR", "submitted_at":"VARCHAR", "status":"VARCHAR DEFAULT 'Pending'"}
+        columns = {
+            "vessel": "VARCHAR", "voyage": "VARCHAR", "agent": "VARCHAR", "eta": "VARCHAR", "reception_port": "VARCHAR",
+            "submitted_at": "VARCHAR", "containers": "INTEGER", "status": "VARCHAR DEFAULT 'Pending'", "broker_user_id": "INTEGER", "broker_username": "VARCHAR",
+            "port_fees_amount": "FLOAT", "port_fees_currency": "VARCHAR", "port_fees_paid": "BOOLEAN DEFAULT FALSE",
+            "final_release_number": "VARCHAR", "final_released_at": "VARCHAR", "final_released_by": "VARCHAR",
+        }
         for name, definition in columns.items():
             conn.execute(text(f"ALTER TABLE cargo ADD COLUMN IF NOT EXISTS {name} {definition}"))
-        shipment_columns = {"shipper":"VARCHAR", "consignee":"VARCHAR", "containers":"INTEGER", "goods_type":"VARCHAR", "goods_category":"VARCHAR", "goods_item":"VARCHAR", "goods_specifications":"TEXT", "quantity_unit":"VARCHAR DEFAULT 'عدد'", "weight_unit":"VARCHAR DEFAULT 'كجم'", "hs_code_status":"VARCHAR DEFAULT 'NeedsReview'", "hs_code_source":"VARCHAR", "hs_code_approved_by":"VARCHAR", "hs_code_approved_at":"VARCHAR", "final_release_number": "VARCHAR", "final_released_at": "VARCHAR", "final_released_by": "VARCHAR", "exit_permit_number":"VARCHAR", "gate_out_at":"VARCHAR", "gate_out_by":"VARCHAR", "port_fees_amount": "FLOAT", "port_fees_currency": "VARCHAR", "port_fees_paid": "BOOLEAN DEFAULT FALSE", "assigned_broker_user_id": "INTEGER", "assigned_broker_username": "VARCHAR"}
+        shipment_columns = {"goods_type":"VARCHAR", "goods_category":"VARCHAR", "goods_item":"VARCHAR", "goods_specifications":"TEXT", "quantity_unit":"VARCHAR DEFAULT 'عدد'", "weight_unit":"VARCHAR DEFAULT 'كجم'", "hs_code_status":"VARCHAR DEFAULT 'NeedsReview'", "hs_code_source":"VARCHAR", "hs_code_approved_by":"VARCHAR", "hs_code_approved_at":"VARCHAR", "final_release_number": "VARCHAR", "final_released_at": "VARCHAR", "final_released_by": "VARCHAR", "exit_permit_number":"VARCHAR", "gate_out_at":"VARCHAR", "gate_out_by":"VARCHAR", "port_fees_amount": "FLOAT", "port_fees_currency": "VARCHAR", "port_fees_paid": "BOOLEAN DEFAULT FALSE", "assigned_broker_user_id": "INTEGER", "assigned_broker_username": "VARCHAR"}
         for name, definition in shipment_columns.items():
             conn.execute(text(f"ALTER TABLE shipments ADD COLUMN IF NOT EXISTS {name} {definition}"))
-        # Backfill per-shipment broker assignment from legacy manifest assignment only once.
-        legacy_columns = {r[0] for r in conn.execute(text("SELECT column_name FROM information_schema.columns WHERE table_name='cargo'"))}
-        if {"broker_user_id", "customs_broker"}.issubset(legacy_columns):
-            broker_name_expr = "COALESCE(c.broker_username,c.customs_broker)" if "broker_username" in legacy_columns else "c.customs_broker"
-            conn.execute(text(f"""UPDATE shipments s SET assigned_broker_user_id=c.broker_user_id,
-                assigned_broker_username={broker_name_expr}
-                FROM cargo c WHERE s.manifest_id=c.tracking_number AND s.assigned_broker_user_id IS NULL
-                AND c.broker_user_id IS NOT NULL"""))
+        # Preserve old manifest-level fee settlements only where there is exactly one shipment.
+        conn.execute(text("""UPDATE shipments s SET port_fees_amount=c.port_fees_amount,
+            port_fees_currency=c.port_fees_currency, port_fees_paid=c.port_fees_paid
+            FROM cargo c WHERE s.manifest_id=c.tracking_number AND s.port_fees_amount IS NULL
+            AND c.port_fees_amount IS NOT NULL AND (SELECT COUNT(*) FROM shipments x WHERE x.manifest_id=c.tracking_number)=1"""))
+        # Normalize legacy final-release rows so the visible state matches the completed workflow.
+        conn.execute(text("""UPDATE cargo SET status='Released',
+            final_release_number = CASE WHEN final_release_number LIKE 'REL-%' THEN
+              'FR-' || COALESCE(NULLIF(SUBSTRING(final_released_at FROM 1 FOR 4), ''), TO_CHAR(CURRENT_DATE, 'YYYY')) || '-' || LPAD(id::text, 6, '0')
+              ELSE final_release_number END,
+            final_released_by = COALESCE(final_released_by, 'unknown')
+            WHERE final_release_number IS NOT NULL"""))
 
 # Additive SQLite migration for existing installations; no records are rewritten or dropped.
 if engine.dialect.name == "sqlite":
     with engine.begin() as conn:
+        existing_cargo = {row[1] for row in conn.execute(text("PRAGMA table_info(cargo)"))}
+        for name, definition in {"broker_user_id":"INTEGER", "broker_username":"VARCHAR"}.items():
+            if name not in existing_cargo:
+                conn.execute(text(f"ALTER TABLE cargo ADD COLUMN {name} {definition}"))
         existing_shipments = {row[1] for row in conn.execute(text("PRAGMA table_info(shipments)"))}
-        additions = {"shipper":"VARCHAR", "consignee":"VARCHAR", "containers":"INTEGER", "goods_type":"VARCHAR", "goods_category":"VARCHAR", "goods_item":"VARCHAR", "goods_specifications":"TEXT", "quantity_unit":"VARCHAR NOT NULL DEFAULT 'عدد'", "weight_unit":"VARCHAR NOT NULL DEFAULT 'كجم'", "hs_code_status":"VARCHAR NOT NULL DEFAULT 'NeedsReview'", "hs_code_source":"VARCHAR", "hs_code_approved_by":"VARCHAR", "hs_code_approved_at":"VARCHAR", "exit_permit_number":"VARCHAR", "gate_out_at":"VARCHAR", "gate_out_by":"VARCHAR", "assigned_broker_user_id":"INTEGER", "assigned_broker_username":"VARCHAR"}
+        additions = {"goods_type":"VARCHAR", "goods_category":"VARCHAR", "goods_item":"VARCHAR", "goods_specifications":"TEXT", "quantity_unit":"VARCHAR NOT NULL DEFAULT 'عدد'", "weight_unit":"VARCHAR NOT NULL DEFAULT 'كجم'", "hs_code_status":"VARCHAR NOT NULL DEFAULT 'NeedsReview'", "hs_code_source":"VARCHAR", "hs_code_approved_by":"VARCHAR", "hs_code_approved_at":"VARCHAR", "exit_permit_number":"VARCHAR", "gate_out_at":"VARCHAR", "gate_out_by":"VARCHAR", "assigned_broker_user_id":"INTEGER", "assigned_broker_username":"VARCHAR"}
         for name, definition in additions.items():
             if name not in existing_shipments:
                 conn.execute(text(f"ALTER TABLE shipments ADD COLUMN {name} {definition}"))
-        existing_cargo = {row[1] for row in conn.execute(text("PRAGMA table_info(cargo)"))}
-        if {"broker_user_id", "customs_broker"}.issubset(existing_cargo):
-            broker_name_expr = "COALESCE(c.broker_username,c.customs_broker)" if "broker_username" in existing_cargo else "c.customs_broker"
-            conn.execute(text(f"""UPDATE shipments AS s SET assigned_broker_user_id=(SELECT c.broker_user_id FROM cargo c WHERE c.tracking_number=s.manifest_id),
-                assigned_broker_username=(SELECT {broker_name_expr} FROM cargo c WHERE c.tracking_number=s.manifest_id)
-                WHERE s.assigned_broker_user_id IS NULL AND EXISTS (SELECT 1 FROM cargo c WHERE c.tracking_number=s.manifest_id AND c.broker_user_id IS NOT NULL)"""))
 
 # One manifest per voyage: add a case-insensitive unique index only when legacy data is clean.
 with engine.begin() as conn:
@@ -79,23 +86,28 @@ app = FastAPI(title="Manifest & Port Service")
 
 class CargoCreate(BaseModel):
     tracking_number: Optional[str] = None
-    vessel: str = Field(min_length=2)
-    voyage: str = Field(min_length=1)
-    agent: Optional[str] = None
-    eta: Optional[str] = None
+    description: Optional[str] = None
+    shipper: Optional[str] = None
+    consignee: Optional[str] = None
+    commodity: Optional[str] = None
+    quantity: Optional[int] = None
+    weight: Optional[float] = None
     origin_port: Optional[str] = None
+    shipping_date: Optional[str] = None
     destination: Optional[str] = None
     reception_port: Optional[str] = None
-    shipping_date: Optional[str] = None
+    customs_broker: Optional[str] = None
+    broker_user_id: Optional[int] = Field(default=None, gt=0)
+    vessel: Optional[str] = None
+    voyage: Optional[str] = None
+    agent: Optional[str] = None
+    eta: Optional[str] = None
     submitted_at: Optional[str] = None
-
+    containers: Optional[int] = None
 
 class ShipmentCreate(BaseModel):
     shipment_number: Optional[str] = None
     goods_description: str = Field(min_length=2)
-    shipper: Optional[str] = None
-    consignee: Optional[str] = None
-    containers: Optional[int] = Field(default=None, gt=0)
     goods_type: Optional[str] = None
     goods_category: Optional[str] = None
     goods_item: Optional[str] = None
@@ -108,7 +120,7 @@ class ShipmentCreate(BaseModel):
     weight_unit: str = "كجم"
     goods_value: Optional[float] = Field(default=None, ge=0)
     currency: str = "USD"
-    broker_user_id: int = Field(gt=0)
+    broker_user_id: Optional[int] = None
 
 class BrokerAssignmentBody(BaseModel):
     broker_user_id: int = Field(gt=0)
@@ -139,18 +151,33 @@ def cargo_out(row):
     return {
         "id": row.tracking_number,
         "tracking_number": row.tracking_number,
+        "description": row.description,
+        "shipper": row.shipper,
+        "consignee": row.consignee,
+        "commodity": row.commodity,
+        "quantity": row.quantity,
+        "weight": row.weight,
+        "origin_port": row.origin_port,
+        "shipping_date": row.shipping_date,
+        "destination": row.destination,
+        "reception_port": getattr(row, "reception_port", None) or row.destination,
+        "customs_broker": row.customs_broker,
+        "broker_user_id": getattr(row, "broker_user_id", None),
+        "broker_username": getattr(row, "broker_username", None) or row.customs_broker,
         "vessel": row.vessel,
         "voyage": row.voyage,
         "agent": row.agent,
         "eta": row.eta,
-        "origin_port": row.origin_port,
-        "destination": row.destination,
-        "reception_port": row.reception_port or row.destination,
-        "shipping_date": row.shipping_date,
         "submitted_at": row.submitted_at,
+        "containers": row.containers,
         "status": row.status or "Pending",
+        "port_fees_amount": row.port_fees_amount,
+        "port_fees_currency": getattr(row, "port_fees_currency", None),
+        "port_fees_paid": bool(row.port_fees_paid),
+        "final_release_number": row.final_release_number,
+        "final_released_at": row.final_released_at,
+        "final_released_by": getattr(row, "final_released_by", None),
     }
-
 
 @app.get("/cargo/")
 def list_cargo(db: Session = Depends(get_db)):
@@ -179,6 +206,17 @@ def create_cargo(body: CargoCreate, db: Session = Depends(get_db)):
             raise HTTPException(status_code=422, detail="صيغة تاريخ التقديم أو الوصول غير صحيحة")
         if submitted >= eta_date:
             raise HTTPException(status_code=422, detail="يجب أن يكون تاريخ تقديم المانيفست قبل تاريخ الوصول المتوقع")
+    if not body.broker_user_id:
+        raise HTTPException(status_code=422, detail="اختاري المخلص الجمركي المسؤول عن المانيفست")
+    broker = None
+    if body.broker_user_id:
+        try:
+            broker_response = httpx.get(f"{AUTH_SERVICE_URL}/auth/internal/customs-brokers/{body.broker_user_id}", headers={"X-Service-Key": INTERNAL_SERVICE_TOKEN}, timeout=5)
+            broker_response.raise_for_status(); broker = broker_response.json()
+        except httpx.HTTPStatusError as exc:
+            raise HTTPException(status_code=422, detail="حساب المخلص المحدد غير نشط أو لا يحمل دور المخلص الجمركي") from exc
+        except httpx.RequestError as exc:
+            raise HTTPException(status_code=503, detail="تعذر التحقق من حساب المخلص حالياً") from exc
     if db.query(models.Cargo).filter(models.Cargo.tracking_number == tracking_number).first():
         raise HTTPException(status_code=409, detail="Manifest tracking number already exists")
     voyage = (body.voyage or "").strip()
@@ -186,7 +224,9 @@ def create_cargo(body: CargoCreate, db: Session = Depends(get_db)):
         func.lower(func.trim(models.Cargo.voyage)) == voyage.casefold()
     ).first():
         raise HTTPException(status_code=409, detail="A manifest is already registered for this voyage")
-    values = body.model_dump(exclude={"tracking_number"})
+    values = body.model_dump(exclude={"tracking_number", "broker_user_id"})
+    if broker:
+        values["broker_user_id"] = broker["id"]; values["broker_username"] = broker["username"]; values["customs_broker"] = broker["username"]
     row = models.Cargo(tracking_number=tracking_number, status="Pending", **values)
     db.add(row)
     try:
@@ -222,7 +262,6 @@ def update_manifest_status(
 def shipment_out(row):
     return {"id": row.shipment_number, "shipment_number": row.shipment_number,
             "manifest_id": row.manifest_id, "goods_description": row.goods_description,
-            "shipper": getattr(row, "shipper", None), "consignee": getattr(row, "consignee", None), "containers": getattr(row, "containers", None),
             "commodity": row.commodity, "goods_type": getattr(row, "goods_type", None), "goods_category": getattr(row, "goods_category", None),
             "goods_item": getattr(row, "goods_item", None), "goods_specifications": getattr(row, "goods_specifications", None),
             "hs_code": row.hs_code, "hs_code_status": getattr(row, "hs_code_status", "NeedsReview"),
@@ -287,14 +326,10 @@ def add_manifest_shipment(manifest_id: str, body: ShipmentCreate, db: Session = 
     ).first()
     if duplicate:
         raise HTTPException(409, "A shipment with the same manifest, description, category, quantity and HS code already exists")
-    try:
-        broker_response = httpx.get(f"{AUTH_SERVICE_URL}/auth/internal/customs-brokers/{body.broker_user_id}", headers={"X-Service-Key": INTERNAL_SERVICE_TOKEN}, timeout=5)
-        broker_response.raise_for_status(); broker = broker_response.json()
-    except httpx.HTTPStatusError as exc:
-        raise HTTPException(422, "حساب المخلص المحدد غير نشط أو لا يحمل دور المخلص الجمركي") from exc
-    except httpx.RequestError as exc:
-        raise HTTPException(503, "تعذر التحقق من حساب المخلص حالياً") from exc
-    broker_id = broker["id"]; broker_name = broker["username"]
+    if not getattr(manifest, "broker_user_id", None):
+        raise HTTPException(422, "يجب إسناد مخلص جمركي للمانيفست أولاً")
+    broker_id = manifest.broker_user_id
+    broker_name = getattr(manifest, "broker_username", None) or manifest.customs_broker
     row = models.Shipment(shipment_number=number, manifest_id=manifest_id,
         assigned_broker_user_id=broker_id, assigned_broker_username=broker_name,
         **body.model_dump(exclude={"shipment_number", "broker_user_id"}))
@@ -303,7 +338,7 @@ def add_manifest_shipment(manifest_id: str, body: ShipmentCreate, db: Session = 
     db.add(models.BrokerAssignmentLog(
         shipment_number=number, previous_broker_user_id=None, previous_broker_username=None,
         new_broker_user_id=broker_id, new_broker_username=broker_name,
-        reason="إسناد المخلص عند تسجيل الشحنة",
+        reason="الإسناد الموروث من المانيفست عند تسجيل الشحنة",
         changed_by_user_id=str(current_user.get("user_id", "unknown")),
         changed_by_username=str(current_user.get("sub", "unknown")),
         changed_at=datetime.now(timezone.utc).isoformat(),
@@ -422,6 +457,17 @@ def confirm_shipment_port_fees_payment(shipment_number: str, x_service_key: str 
     row.port_fees_paid = True
     db.commit(); db.refresh(row)
     return shipment_out(row)
+
+@app.patch("/cargo/{tracking_number}/fees")
+def settle_port_fees(tracking_number: str, body: FeesBody, db: Session = Depends(get_db)):
+    row = db.query(models.Cargo).filter(models.Cargo.tracking_number == tracking_number).first()
+    if not row:
+        raise HTTPException(404, "Manifest not found")
+    row.port_fees_amount = body.amount
+    row.port_fees_currency = body.currency.upper()
+    row.port_fees_paid = False
+    db.commit(); db.refresh(row)
+    return cargo_out(row)
 
 @app.patch("/cargo/{tracking_number}/release")
 def legacy_manifest_release_disabled(tracking_number: str):

@@ -23,21 +23,15 @@ SERVICES = {
 }
 
 app = FastAPI(title="Port System API Gateway")
-
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://localhost:5173",
-        "http://127.0.0.1:5173",
-        "http://localhost:5174",
-        "http://127.0.0.1:5174",
-        "https://smartport-frontend.onrender.com",
-    ],
+    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173", "http://localhost:5174", "http://127.0.0.1:5174"],
     allow_origin_regex=r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
 
 async def current_user(credentials: HTTPAuthorizationCredentials = Depends(bearer)):
     if not credentials or credentials.scheme.lower() != "bearer":
@@ -59,7 +53,7 @@ def roles_allowed(*allowed: str):
 
 async def proxy(request: Request, base_url: str, target_path: str, user: dict | None = None):
     url = f"{base_url.rstrip('/')}/{target_path.lstrip('/')}" if target_path else base_url.rstrip("/") + "/"
-    headers = {k: v for k, v in request.headers.items() if k.lower() not in {"host", "content-length", "connection", "accept-encoding"}}
+    headers = {k: v for k, v in request.headers.items() if k.lower() not in {"host", "content-length", "connection"}}
     if user:
         # HTTP header values must be ASCII. User names/departments may be Arabic,
         # so percent-encode them before forwarding to downstream services.
@@ -110,12 +104,8 @@ async def root():
 # Authentication endpoints: login/register are public; user administration is admin-only.
 @app.api_route("/auth/login", methods=["POST"])
 @app.api_route("/auth/register", methods=["POST"])
-async def public_auth(request: Request, body: dict):
-    return await proxy(
-        request,
-        SERVICES["auth"],
-        f"auth/{request.url.path.removeprefix('/auth/')}"
-    )
+async def public_auth(request: Request):
+    return await proxy(request, SERVICES["auth"], f"auth/{request.url.path.removeprefix('/auth/')}")
 
 @app.api_route("/auth/users", methods=["GET", "POST"], dependencies=[Depends(roles_allowed("Admin"))])
 async def auth_users(request: Request):

@@ -34,7 +34,7 @@ function mapBackendRole(role: string): Role | null {
 
 // الاتصال المركزي بالـ Backend
 const api = axios.create({
-  baseURL: import.meta.env.VITE_API_BASE_URL || 'http://localhost:8080'
+  baseURL: 'http://localhost:8080'
 });
 
 // إرسال التوكن تلقائياً مع الطلبات
@@ -122,10 +122,19 @@ interface ManifestItem {
   vessel: string;
   voyage: string;
   agent: string;
+  customsBroker: string;
+  broker_username?: string;
   eta: string;
   receptionPort: string;
   submittedAt: string;
+  containers: number;
   status: ManifestStatus;
+
+  portFeesAmount?: number;
+  portFeesCurrency?: string;
+  portFeesPaid?: boolean;
+  finalReleaseNumber?: string;
+  finalReleasedAt?: string;
 }
 
 interface Shipment {
@@ -251,6 +260,20 @@ const toArabicManifestStatus = (value: string): ManifestStatus =>
 const toArabicInspectionResult = (value: string): InspectionResult =>
   ['Passed', 'سليم'].includes(value) ? 'سليم' : ['Failed', 'مرفوض'].includes(value) ? 'مرفوض' : ['In Progress', 'قيد المعاينة'].includes(value) ? 'قيد المعاينة' : ['Pending', 'في انتظار المعاينة'].includes(value) ? 'في انتظار المعاينة' : 'يحتاج فحص';
 
+function hasCertifiedInspectionForShipment(shipmentNumber: string, manifestId?: string): boolean {
+  const shipment = detailedShipments.find((item:any) =>
+    [item.shipment_number, item.id, item.shipment_id, item.cargo_id].some(value => String(value ?? '').trim() === String(shipmentNumber).trim())
+  );
+  const identifiers = new Set([shipmentNumber, shipment?.shipment_number, shipment?.id, shipment?.shipment_id, shipment?.cargo_id]
+    .filter(value => value != null && String(value).trim()).map(value => String(value).trim()));
+  return Inspections.some(item => {
+    const record = (item as any);
+    const matchesShipment = [record.shipmentId, record.shipment_number, record.cargo_id, record.shipment_id]
+      .some(value => value != null && identifiers.has(String(value).trim()));
+    const matchesManifest = !manifestId || !record.manifestId || String(record.manifestId).trim() === String(manifestId).trim();
+    return matchesShipment && matchesManifest && item.result === 'سليم' && Boolean(String(item.certificateNumber || '').trim());
+  });
+}
 const toArabicPermitStatus = (value: string): PermitStatus => ({
   Pending: 'قيد المراجعة', Approved: 'تمت الموافقة', Rejected: 'مرفوض',
   'قيد المراجعة': 'قيد المراجعة', 'تمت الموافقة': 'تمت الموافقة', مرفوض: 'مرفوض'
@@ -283,9 +306,14 @@ async function loadOperationalData(): Promise<void> {
     (window as any).__customsPaidShipments = new Set((customsInvoiceRows || []).filter((x:any)=>x.status==='Paid' && Number(x.balance)===0).map((x:any)=>String(x.shipment_number)));
     detailedShipments = shipmentRows;
     Manifests = cargoRows.map((x: any) => ({
-      id: String(x.tracking_number || x.id), vessel: x.vessel || '—',
-      voyage: x.voyage || '—', agent: x.agent || '—', eta: x.eta || '', receptionPort: x.reception_port || x.destination || '—',
-      submittedAt: x.submitted_at || '', status: toArabicManifestStatus(String(x.status || 'Pending'))
+      id: String(x.tracking_number || x.id), vessel: x.vessel || x.description || '—',
+      voyage: x.voyage || '—', agent: x.agent || x.shipper || '—',
+      customsBroker: x.customs_broker || '—', broker_username: x.broker_username || x.customs_broker || '—', eta: x.eta || x.shipping_date || '', receptionPort: x.reception_port || x.destination || '—',
+      submittedAt: x.submitted_at || '', containers: Number(x.containers ?? x.quantity ?? 0),
+      status: toArabicManifestStatus(String(x.status || 'Pending')),
+      portFeesAmount: x.port_fees_amount == null ? undefined : Number(x.port_fees_amount), portFeesCurrency: x.port_fees_currency || undefined,
+      portFeesPaid: Boolean(x.port_fees_paid), finalReleaseNumber: x.final_release_number || undefined,
+      finalReleasedAt: x.final_released_at || undefined
     }));
     Shipments = cargoRows.map((x: any) => ({ id: String(x.tracking_number || x.id), date: x.shipping_date || x.submitted_at || '', status: x.status === 'Cleared' ? 'تم التخليص' : 'قيد المراجعة' }));
     if (getUser()?.role === 'customs-officer') {
@@ -423,7 +451,7 @@ function renderDashboard(user: SessionUser): string {
     <tr>
       <td>${escapeHtml(item.id)}</td>
       <td>${escapeHtml(item.vessel)}</td>
-      <<td>${detailedShipments.filter((x:any)=>String(x.manifest_id)===String(item.id)).reduce((sum:number,x:any)=>sum+Number(x.containers||0),0)}</td>
+      <td>${item.containers}</td>
       <td>
         <span class="status-pill ${statusClass(item.status)}">
           ${item.status}
@@ -954,7 +982,7 @@ function renderDashboard(user: SessionUser): string {
 }
 
 async function loadBrokerDirectory(): Promise<void> {
-  const select = document.getElementById('shipment-broker-select') as HTMLSelectElement | null;
+  const select = document.getElementById('manifest-broker-select') as HTMLSelectElement | null;
   const reassignmentSelect = document.getElementById('broker-reassign-select') as HTMLSelectElement | null;
   if (!select && !reassignmentSelect) return;
   try {
@@ -972,10 +1000,7 @@ function renderShipmentManagementPage(): string {
   return `<div class="page-header"><div><h2>إدارة الشحنات</h2><p class="page-subtitle">يمكن أن يحتوي المانيفست الواحد على عدة شحنات مستقلة.</p></div><button class="primary-btn" data-action="open-shipment-register">عرض سجل الشحنات</button></div>
   <section class="card-box"><form id="shipment-form" class="manifest-form">
     <label>المانيفست<select name="manifestId" required><option value="">اختر مانيفستاً غير معتمد</option>${Manifests.filter(m=>m.status==='قيد المراجعة').map(m=>`<option value="${escapeHtml(m.id)}">${escapeHtml(m.id)} — ${escapeHtml(m.vessel)}</option>`).join('')}</select></label>
-    <label>المخلص الجمركي المسؤول<select id="shipment-broker-select" name="brokerUserId" required><option value="">جاري تحميل المخلصين...</option></select></label>
-    <label>عدد الحاويات التابعة للشحنة<input name="containers" type="number" min="1" step="1"></label>
-    <label>الشاحن<input name="shipper" placeholder="اسم الشاحن"></label>
-    <label>المستلم<input name="consignee" placeholder="اسم المستلم"></label>
+    <p class="form-note full-width">المخلص الجمركي يُحدد مرة واحدة عند تسجيل المانيفست، وتُسند إليه جميع الشحنات التابعة له تلقائياً.</p>
     <label>نوع البضاعة<select name="goodsType" required><option value="">اختر النوع</option><option>أدوية</option><option>أثاث</option><option>أجهزة إلكترونية</option><option>مواد غذائية</option><option>مواد كيميائية</option><option>ملابس ومنسوجات</option><option>معدات وآلات</option><option>مواد بناء</option><option>بضائع عامة</option></select></label>
     <label>وصف البضاعة<input name="goodsDescription" required minlength="2" placeholder="وصف البضاعة"></label>
     <label>رمز HS Code<input value="يُحدد تلقائياً من مرجع التعريفة" readonly disabled></label>
@@ -1104,10 +1129,10 @@ function renderInspectionsTable(): string {
 function renderManifestRegisterPage(): string {
   const visible = manifestStatusFilter === 'all' ? Manifests : Manifests.filter(x=>x.status===manifestStatusFilter);
   const canApproveManifest = ['port', 'admin'].includes(String(getUser()?.role || '').toLowerCase());
-  const rows = visible.map(item => { const related=detailedShipments.filter((x:any)=>String(x.manifest_id)===item.id); const paid=related.filter((x:any)=>x.port_fees_paid).length; const approveAction = canApproveManifest && item.status === 'قيد المراجعة' ? `<button class="status-btn" data-action="approve-manifest" data-manifest="${escapeHtml(item.id)}">اعتماد المانيفست</button>` : item.status === 'معتمد' ? 'تم الاعتماد' : '—'; return `<tr><td><button class="text-link-btn" data-action="manifest-details" data-manifest="${escapeHtml(item.id)}">${escapeHtml(item.id)}</button></td><td>${escapeHtml(item.vessel)}</td><td>${escapeHtml(item.voyage)}</td><td>${escapeHtml(item.agent)}</td><td>${related.length ? escapeHtml([...new Set(related.map((x:any)=>x.assigned_broker_username).filter(Boolean))].join('، ') || '—') : '—'}</td><td>${escapeHtml(item.eta)}</td><td>${escapeHtml(item.receptionPort)}</td><td>${related.reduce((sum:number,x:any)=>sum+Number(x.containers||0),0)}</td><td><span class="status-pill ${statusClass(item.status)}">${item.status}</span></td><td>${approveAction}</td><td>${related.length ? `${paid} من ${related.length} شحنة سددت رسوم الميناء` : 'لا توجد شحنات بعد'}</td><td>${related.length ? `${related.filter((x:any)=>Boolean(x.final_release_number)).length} من ${related.length} شحنة صدر لها إفراج جمركي` : 'لا توجد شحنات بعد'}</td></tr>`; }).join('');
+  const rows = visible.map(item => { const related=detailedShipments.filter((x:any)=>String(x.manifest_id)===item.id); const paid=related.filter((x:any)=>x.port_fees_paid).length; const approveAction = canApproveManifest && item.status === 'قيد المراجعة' ? `<button class="status-btn" data-action="approve-manifest" data-manifest="${escapeHtml(item.id)}">اعتماد المانيفست</button>` : item.status === 'معتمد' ? 'تم الاعتماد' : '—'; return `<tr><td><button class="text-link-btn" data-action="manifest-details" data-manifest="${escapeHtml(item.id)}">${escapeHtml(item.id)}</button></td><td>${escapeHtml(item.vessel)}</td><td>${escapeHtml(item.voyage)}</td><td>${escapeHtml(item.agent)}</td><td>${escapeHtml(item.broker_username || item.customsBroker || '—')}</td><td>${escapeHtml(item.eta)}</td><td>${escapeHtml(item.receptionPort)}</td><td>${item.containers}</td><td><span class="status-pill ${statusClass(item.status)}">${item.status}</span></td><td>${approveAction}</td><td>${related.length ? `${paid} من ${related.length} شحنة سددت رسوم الميناء` : 'لا توجد شحنات بعد'}</td><td>${related.length ? `${related.filter((x:any)=>Boolean(x.final_release_number)).length} من ${related.length} شحنة صدر لها إفراج جمركي` : 'لا توجد شحنات بعد'}</td></tr>`; }).join('');
   return `<div class="page-header"><div><h2>سجل بيانات المانيفست</h2><p class="page-subtitle">اختاري حالة المانيفست لعرض السجلات المطابقة فقط.</p></div><button class="secondary-btn" data-action="back-to-manifest">العودة لتسجيل مانيفست</button></div>
   <div class="record-status-tabs"><button data-action="manifest-filter" data-filter="all" class="${manifestStatusFilter==='all'?'active':''}">الكل (${Manifests.length})</button><button data-action="manifest-filter" data-filter="قيد المراجعة" class="${manifestStatusFilter==='قيد المراجعة'?'active':''}">قيد المراجعة (${Manifests.filter(x=>x.status==='قيد المراجعة').length})</button><button data-action="manifest-filter" data-filter="معتمد" class="${manifestStatusFilter==='معتمد'?'active':''}">معتمد (${Manifests.filter(x=>x.status==='معتمد').length})</button><button data-action="manifest-filter" data-filter="إفراج جزئي" class="${manifestStatusFilter==='إفراج جزئي'?'active':''}">إفراج جزئي (${Manifests.filter(x=>x.status==='إفراج جزئي').length})</button><button data-action="manifest-filter" data-filter="تم الإفراج النهائي" class="${manifestStatusFilter==='تم الإفراج النهائي'?'active':''}">تم الإفراج النهائي (${Manifests.filter(x=>x.status==='تم الإفراج النهائي').length})</button></div>
-  <section class="card-box"><div class="table-wrap"><table><thead><tr><th>رقم المانيفست</th><th>السفينة</th><th>الرحلة</th><th>الوكيل الملاحي</th><th>المخلصون حسب الشحنات</th><th>الوصول المتوقع</th><th>ميناء الاستقبال</th><th>إجمالي الحاويات</th><th>الحالة</th><th>إجراء الاعتماد</th><th>سداد رسوم الشحنات</th><th>الإفراج عن الشحنات</th></tr></thead><tbody>${rows||'<tr><td colspan="12">لا توجد مانيفستات في الحالة المحددة.</td></tr>'}</tbody></table></div></section>`;
+  <section class="card-box"><div class="table-wrap"><table><thead><tr><th>رقم المانيفست</th><th>السفينة</th><th>الرحلة</th><th>الوكيل الملاحي</th><th>المخلص</th><th>الوصول المتوقع</th><th>ميناء الاستقبال</th><th>الحاويات</th><th>الحالة</th><th>إجراء الاعتماد</th><th>رسوم الميناء</th><th>حالة خروج الشحنة</th></tr></thead><tbody>${rows||'<tr><td colspan="12">لا توجد مانيفستات في الحالة المحددة.</td></tr>'}</tbody></table></div></section>`;
 }
 
 function renderInspectionRegisterPage(): string {
@@ -1219,6 +1244,10 @@ function renderManifestsTable(): string {
           <input name="agent" placeholder="اسم الوكالة الملاحية" required>
         </label>
 
+        <label>المخلص الجمركي
+          <select id="manifest-broker-select" name="brokerUserId" required><option value="">جاري تحميل المخلصين...</option></select>
+        </label>
+
         <label>تاريخ ووقت الوصول المتوقع
           <input name="eta" type="datetime-local" required>
         </label>
@@ -1229,6 +1258,10 @@ function renderManifestsTable(): string {
 
         <label>تاريخ تقديم المانيفست
           <input name="submittedAt" type="date" required>
+        </label>
+
+        <label>عدد الحاويات
+          <input name="containers" type="number" min="1" required>
         </label>
 
         <button type="submit" class="add-btn">
@@ -2214,12 +2247,17 @@ document.addEventListener('submit', async (event) => {
       alert(response.data?.data?.status === 'PendingVerification' ? 'تم تسجيل الدفع الإلكتروني بانتظار التحقق من وصول المبلغ.' : 'تم تسجيل الدفع النقدي.'); form.reset(); void loadFinancePageData(); return;
     }
     if (formId === 'manifest-form') {
+      const containers = Number(value('containers'));
+      if (!Number.isInteger(containers) || containers < 1) throw new Error('أدخل عدد حاويات صحيحاً أكبر من صفر.');
       const submittedDate = value('submittedAt'); const etaDate = value('eta').slice(0,10);
       if (!submittedDate || !etaDate || submittedDate >= etaDate) throw new Error('يجب أن يكون تاريخ تقديم المانيفست قبل تاريخ الوصول المتوقع.');
+      const brokerSelect = document.getElementById('manifest-broker-select') as HTMLSelectElement;
+      const selectedBrokerName = brokerSelect?.selectedOptions?.[0]?.textContent?.split(' — ')[0] || '';
       const response = await api.post('/cargo/', {
         tracking_number: `MAN-${new Date().getFullYear()}-${Date.now().toString().slice(-6)}`,
         vessel: value('vessel'), voyage: value('voyage'), agent: value('agent'),
-        eta: value('eta'), reception_port: value('receptionPort'), destination: value('receptionPort'), submitted_at: value('submittedAt'), status: 'Pending'
+        broker_user_id: Number(value('brokerUserId')), customs_broker: selectedBrokerName, eta: value('eta'), reception_port: value('receptionPort'), destination: value('receptionPort'), submitted_at: value('submittedAt'),
+        containers, description: value('vessel'), quantity: containers, shipping_date: value('submittedAt'), status: 'Pending'
       });
       await loadOperationalData();
       logActivity('إضافة مانيفست', `تم إنشاء المانيفست ${response.data?.tracking_number || response.data?.id}`);
@@ -2231,14 +2269,8 @@ document.addEventListener('submit', async (event) => {
       if (!Manifests.some(x => x.id === manifestId)) throw new Error('اختر مانيفستاً موجوداً.');
       const quantity = Number(value('quantity'));
       if (!Number.isInteger(quantity) || quantity <= 0) throw new Error('أدخل كمية صحيحة أكبر من صفر.');
-      const brokerUserId = Number(value('brokerUserId'));
-      const containersValue = value('containers');
-      if (!brokerUserId) throw new Error('اختاري المخلص الجمركي المسؤول عن هذه الشحنة.');
-      if (containersValue && (!Number.isInteger(Number(containersValue)) || Number(containersValue) <= 0)) throw new Error('أدخلي عدد حاويات صحيحاً للشحنة.');
       await api.post(`/cargo/${encodeURIComponent(manifestId)}/shipments`, {
         goods_description: value('goodsDescription'), goods_type: value('goodsType'), commodity: value('goodsType'),
-        shipper: value('shipper') || null, consignee: value('consignee') || null,
-        broker_user_id: Number(value('brokerUserId')), containers: value('containers') ? Number(value('containers')) : null,
         quantity, quantity_unit: value('quantityUnit') || 'عدد',
         weight: value('weight') ? Number(value('weight')) : null, weight_unit: value('weightUnit') || 'كجم',
         goods_value: value('goodsValue') ? Number(value('goodsValue')) : null,
@@ -2399,7 +2431,7 @@ if (target.dataset.action === 'edit-report-note') {
 if (target.dataset.action === 'generate-auto-report') {
   const user = getUser();
   const title = `تقرير حالة النظام - ${new Date().toLocaleString('ar')}`;
-  const summary = `عدد المنافيست: ${Manifests.length}\nعدد المعاينات: ${Inspections.length}\nعدد التصاريح: ${Permits.length}\nعدد تصاريح الخروج: ${ExitPermits.length}\nعدد الشحنات المفرج عنها: ${detailedShipments.filter((x:any) => Boolean(x.final_release_number)).length}`;
+  const summary = `عدد المنافيست: ${Manifests.length}\nعدد المعاينات: ${Inspections.length}\nعدد التصاريح: ${Permits.length}\nعدد تصاريح الخروج: ${ExitPermits.length}\nعدد الشحنات المفرج عنها: ${Manifests.filter(x => Boolean(x.finalReleaseNumber)).length}`;
   try { await api.post('/reports/', {report_title:title, generated_by:user?.username || 'system', report_type:'SystemOperations', summary_data:summary, note:''}); await loadOperationalData(); router(); } catch (error:any) { alert(error?.response?.data?.detail || 'تعذر إنشاء التقرير الآلي'); }
   return;
 }
