@@ -2,7 +2,7 @@ from sqlalchemy.orm import Session
 from fastapi import FastAPI, HTTPException, status, Depends,Header, File, UploadFile
 from pydantic import BaseModel, Field
 from typing import List, Optional
-from database import customs_collection, remove_legacy_default_tariffs, calculate_customs_charges, get_db, engine, assessments_collection, permits_collection, finance_invoices_collection, finance_payments_collection, deposits_collection, port_charges_collection, customs_invoices_collection, customs_payments_collection # استيراد مجموعة MongoDB الخاصة بالجمارك
+from database import db as mongo_db, customs_collection, remove_legacy_default_tariffs, calculate_customs_charges, get_db, engine, assessments_collection, permits_collection, finance_invoices_collection, finance_payments_collection, deposits_collection, port_charges_collection, customs_invoices_collection, customs_payments_collection # استيراد مجموعة MongoDB الخاصة بالجمارك
 from bson import ObjectId
 from bson.errors import InvalidId
 from models import AssessmentUpdateModel, ExitPermit, Declaration
@@ -16,14 +16,21 @@ import requests
 import uuid
 import models
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import Response
+import mimetypes
+import gridfs
 from pathlib import Path
 
+MAX_UPLOAD_BYTES = 10 * 1024 * 1024
+finance_files = gridfs.GridFS(mongo_db, collection="finance_files")
+permit_files = gridfs.GridFS(mongo_db, collection="permit_files")
+
+def stored_file_response(store, name: str, missing: str):
+    item = store.find_one({"filename": name})
+    if item is None: raise HTTPException(404, missing)
+    return Response(item.read(), media_type=mimetypes.guess_type(name)[0] or "application/octet-stream")
+
 app = FastAPI(title="Port Customs Service")
-FINANCE_UPLOAD_DIR = Path(os.getenv("FINANCE_UPLOAD_DIR", "uploads/finance"))
-FINANCE_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
-PERMIT_UPLOAD_DIR = Path(os.getenv("PERMIT_UPLOAD_DIR", "uploads/permits"))
-PERMIT_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 @app.on_event("startup")
 def on_startup():
   remove_legacy_default_tariffs()
@@ -378,9 +385,7 @@ def create_finance_invoice(payload: FinanceInvoiceCreate, user=Depends(finance_r
 @app.get("/finance-uploads/{filename}")
 def get_finance_payment_attachment(filename: str, user=Depends(finance_roles("Admin", "Accountant"))):
     safe_name = Path(filename).name
-    file_path = FINANCE_UPLOAD_DIR / safe_name
-    if not file_path.is_file(): raise HTTPException(status_code=404, detail="مرفق الدفع غير موجود")
-    return FileResponse(file_path)
+    return stored_file_response(finance_files, safe_name, "مرفق الدفع غير موجود")
 
 @app.post("/finance/payments/attachment", status_code=201)
 async def upload_finance_payment_attachment(file: UploadFile = File(...), user=Depends(finance_roles("Admin", "Accountant"))):
@@ -388,7 +393,9 @@ async def upload_finance_payment_attachment(file: UploadFile = File(...), user=D
     if ext not in {".jpg", ".jpeg", ".png", ".webp", ".pdf"}:
         raise HTTPException(status_code=400, detail="نوع الملف غير مدعوم")
     stored = f"{uuid.uuid4().hex}{ext}"
-    (FINANCE_UPLOAD_DIR / stored).write_bytes(await file.read())
+    content = await file.read()
+    if not content or len(content) > MAX_UPLOAD_BYTES: raise HTTPException(413, "الملف فارغ أو يتجاوز 10 ميجابايت")
+    finance_files.put(content, filename=stored)
     return {"attachment_url": f"/finance-uploads/{stored}", "filename": file.filename}
 
 def confirm_port_fees_paid(invoice: dict) -> bool:
@@ -1044,7 +1051,7 @@ async def upload_permit_attachment(permit_id: str, file: UploadFile = File(...),
     if not content or len(content) > 10 * 1024 * 1024:
         raise HTTPException(413, "الملف فارغ أو يتجاوز 10 ميجابايت")
     safe_name = f"permit_{permit_id}_{uuid.uuid4().hex}{ext}"
-    (PERMIT_UPLOAD_DIR / safe_name).write_bytes(content)
+    permit_files.put(content, filename=safe_name)
     metadata = {"filename": safe_name, "original_name": Path(file.filename or safe_name).name, "url": f"/customs/permits/files/{safe_name}", "uploaded_at": datetime.now(timezone.utc).isoformat(), "uploaded_by": current_user.get("username", "unknown")}
     permits_collection.update_one({"_id": oid}, {"$push": {"attachments": metadata}, "$set": {"updated_at": datetime.now(timezone.utc)}})
     return {"message": "تم رفع مستند التصريح", "attachment": metadata}
@@ -1052,9 +1059,7 @@ async def upload_permit_attachment(permit_id: str, file: UploadFile = File(...),
 @app.get("/customs/permits/files/{filename}")
 def get_permit_attachment(filename: str, current_user=Depends(require_customs_or_admin)):
     safe_name = Path(filename).name
-    file_path = PERMIT_UPLOAD_DIR / safe_name
-    if not file_path.is_file(): raise HTTPException(404, "مرفق التصريح غير موجود")
-    return FileResponse(file_path)
+    return stored_file_response(permit_files, safe_name, "مرفق التصريح غير موجود")
 
 @app.patch("/customs/permits/{permit_id}/status")
 def update_frontend_permit(permit_id: str, payload: FrontendPermitStatusIn, current_user=Depends(require_customs_or_admin)):

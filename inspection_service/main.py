@@ -1,7 +1,7 @@
 from fastapi import FastAPI, HTTPException, status, File, UploadFile, Header, Depends
 from pydantic import BaseModel
 from typing import List, Optional, Literal
-from database import inspection_collection, outbox_collection 
+from database import db as mongo_db, inspection_collection, outbox_collection 
 from bson import ObjectId
 from bson.errors import InvalidId
 import os
@@ -11,15 +11,15 @@ import uuid
 from datetime import datetime
 from jose import jwt, JWTError
 from pathlib import Path
-from fastapi.staticfiles import StaticFiles
+from fastapi.responses import Response
+import mimetypes
+import gridfs
 from models import InspectionModel
 
 CUSTOMS_SERVICE_URL = os.getenv("CUSTOMS_SERVICE_URL", "http://customs_service:8002")
 MANIFEST_SERVICE_URL = os.getenv("MANIFEST_SERVICE_URL", "http://manifest_service:8000")
 
 
-UPLOAD_DIR = Path(os.getenv("UPLOAD_DIR", "uploads/inspections"))
-UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 
 ALLOWED_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".pdf"}
 InspectionStatus = Literal["Pending", "In Progress", "Passed", "Failed"]
@@ -32,7 +32,16 @@ class StatusUpdateModel(BaseModel):
 
 app = FastAPI(title="Port Inspection Service")
 
-app.mount("/uploads", StaticFiles(directory=str(UPLOAD_DIR)), name="uploads")
+MAX_UPLOAD_BYTES = 10 * 1024 * 1024
+inspection_files = gridfs.GridFS(mongo_db, collection="inspection_files")
+
+
+@app.get("/uploads/{filename}")
+def get_upload(filename: str):
+  item = inspection_files.find_one({"filename": filename})
+  if item is None:
+    raise HTTPException(status_code=404, detail="Attachment not found")
+  return Response(item.read(), media_type=mimetypes.guess_type(filename)[0] or "application/octet-stream")
 
 
 JWT_SECRET = os.getenv("JWT_SECRET", "super-secret-port-key-2026")
@@ -300,10 +309,10 @@ async def upload_inspection_attachment(
     )
 
   stored_name = f"{uuid.uuid4().hex}{ext}"
-  file_path = UPLOAD_DIR / stored_name
-
   content = await file.read()
-  file_path.write_bytes(content)
+  if not content or len(content) > MAX_UPLOAD_BYTES:
+    raise HTTPException(status_code=413, detail="الملف فارغ أو يتجاوز 10 ميجابايت")
+  inspection_files.put(content, filename=stored_name)
 
   attachment_record = {
       "filename": file.filename,

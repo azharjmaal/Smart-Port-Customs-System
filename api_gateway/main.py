@@ -21,24 +21,21 @@ SERVICES = {
     "notifications": os.getenv("NOTIFICATION_SERVICE_URL", "http://notification_service:8004"),
     "reports": os.getenv("REPORTS_SERVICE_URL", "http://reports_service:8005"),
 }
-app = FastAPI(title="Port System API Gateway")
 
+app = FastAPI(title="Port System API Gateway")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
-
-        "http://localhost:5173",
-        "http://127.0.0.1:5173",
-        "http://localhost:5174",
-        "http://127.0.0.1:5174",
-        "https://smartport-frontend.onrender.com",
-
+        "http://localhost:5173", "http://127.0.0.1:5173",
+        "http://localhost:5174", "http://127.0.0.1:5174",
+        os.getenv("FRONTEND_ORIGIN", "https://smartport-frontend.onrender.com"),
     ],
     allow_origin_regex=r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
 
 async def current_user(credentials: HTTPAuthorizationCredentials = Depends(bearer)):
     if not credentials or credentials.scheme.lower() != "bearer":
@@ -60,7 +57,8 @@ def roles_allowed(*allowed: str):
 
 async def proxy(request: Request, base_url: str, target_path: str, user: dict | None = None):
     url = f"{base_url.rstrip('/')}/{target_path.lstrip('/')}" if target_path else base_url.rstrip("/") + "/"
-    headers = {k: v for k, v in request.headers.items() if k.lower() not in {"host", "content-length", "connection", "accept-encoding"}}
+    # Identity/internal headers are set by the gateway only; never trust the client's copies.
+    headers = {k: v for k, v in request.headers.items() if k.lower() not in {"host", "content-length", "connection", "accept-encoding", "x-service-key"} and not k.lower().startswith("x-user-")}
     # Avoid upstream Brotli/Zstandard payloads being relayed with mismatched headers.
     headers["Accept-Encoding"] = "identity"
     if user:
@@ -73,8 +71,13 @@ async def proxy(request: Request, base_url: str, target_path: str, user: dict | 
         headers["X-User-Department"] = quote(str(user.get("department", "unspecified")), safe="")
     params = list(request.query_params.multi_items())
     body = await request.body()
-    async with httpx.AsyncClient(timeout=30.0, follow_redirects=True) as client:
-        upstream = await client.request(request.method, url, headers=headers, params=params, content=body)
+    try:
+        async with httpx.AsyncClient(timeout=60.0, follow_redirects=True) as client:
+            upstream = await client.request(request.method, url, headers=headers, params=params, content=body)
+    except httpx.HTTPError as exc:
+        # Return a normal response so CORS headers are still added and the UI shows the real reason.
+        print(f"Upstream error {request.method} {url}: {exc!r}")
+        raise HTTPException(status_code=502, detail="الخدمة غير متاحة حالياً، حاولي مرة أخرى بعد قليل")
     response_headers = {
         k: v for k, v in upstream.headers.items()
         if k.lower() not in {"content-length", "transfer-encoding", "connection", "content-encoding"}
@@ -114,6 +117,9 @@ async def root():
 @app.api_route("/auth/login", methods=["POST"])
 @app.api_route("/auth/register", methods=["POST"])
 async def public_auth(request: Request):
+    # Public sign-up creates an active CustomsOfficer, so it is off unless explicitly enabled.
+    if request.url.path == "/auth/register" and os.getenv("ALLOW_PUBLIC_REGISTRATION", "false").lower() != "true":
+        raise HTTPException(status_code=403, detail="التسجيل العام مغلق؛ مدير النظام هو من ينشئ الحسابات")
     return await proxy(request, SERVICES["auth"], f"auth/{request.url.path.removeprefix('/auth/')}")
 
 @app.api_route("/auth/users", methods=["GET", "POST"], dependencies=[Depends(roles_allowed("Admin"))])

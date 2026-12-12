@@ -31,47 +31,74 @@ function mapBackendRole(role: string): Role | null {
 
   return roles[role] ?? null;
 }
+
 // الاتصال المركزي بالـ Backend
-const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || (import.meta.env.PROD ? 'https://smartport-api-gateway.onrender.com' : 'http://localhost:8080')).replace(/\/$/, '');
+const API_BASE_URL = (
+  import.meta.env.VITE_API_BASE_URL ||
+  (import.meta.env.PROD
+    ? 'https://smartport-api-gateway.onrender.com'
+    : 'http://localhost:8080')
+).replace(/\/$/, '');
+
 const api = axios.create({
-<<<<<<< HEAD
   baseURL: API_BASE_URL,
-  timeout: 30000,
+<<<<<<< HEAD
+  // Long enough for a sleeping free-plan server to wake up (about a minute).
+  timeout: 120000,
   headers: { Accept: 'application/json' }
 =======
-  baseURL: 'https://smartport-api-gateway.onrender.com'
->>>>>>> 5995a686ca03da73b3423214e55e83740987cf6b
+  timeout: 30000,
+  headers: {
+    Accept: 'application/json'
+  }
+>>>>>>> 0cf3a160f199b748273824cff83a11825b210fe7
 });
 
 // إرسال التوكن تلقائياً مع الطلبات
 api.interceptors.request.use((config) => {
   const token = localStorage.getItem('auth_token');
   if (token) {
+    // AxiosHeaders.set is reliable for both plain-object and AxiosHeaders configs.
     if (typeof (config.headers as any)?.set === 'function') {
       (config.headers as any).set('Authorization', `Bearer ${token}`);
     } else {
-      (config.headers as any) = {
+<<<<<<< HEAD
+      (config.headers as any) = { ...(config.headers as any || {}), Authorization: `Bearer ${token}` };
+=======
+          (config.headers as any) = {
         ...(config.headers as any || {}),
         Authorization: `Bearer ${token}`
       };
+>>>>>>> 0cf3a160f199b748273824cff83a11825b210fe7
     }
   }
   return config;
 });
 <<<<<<< HEAD
 
+// Attachment links point at the API and need the token, so fetch them instead of navigating.
+document.addEventListener('click', async (event) => {
+  const link = (event.target as HTMLElement).closest?.('a[href]');
+  const path = link?.getAttribute('href') || '';
+  if (!/^\/(customs\/permits\/files|inspection-files|finance-uploads)\//.test(path)) return;
+  event.preventDefault();
+  const tab = window.open('', '_blank'); // opened before the await so it is not blocked as a popup
+  try {
+    const response = await api.get(path, { responseType: 'blob' });
+    const url = URL.createObjectURL(response.data);
+    if (tab) tab.location.href = url; else window.location.href = url;
+  } catch {
+    tab?.close();
+    alert('تعذر فتح المرفق.');
+  }
+});
+
 // Do not erase the browser session on arbitrary API 401 responses; the controlled refresh flow handles expiry.
 =======
-api.interceptors.response.use((response) => response, (error) => {
-  if (error?.response?.status === 401 && localStorage.getItem('auth_user')) {
-    localStorage.removeItem('auth_user');
-    localStorage.removeItem('auth_token');
-    window.history.replaceState({}, '', '/');
-    router();
-  }
-  return Promise.reject(error);
-});
->>>>>>> 5995a686ca03da73b3423214e55e83740987cf6b
+
+// Do not erase the browser session on arbitrary API 401 responses;
+// the controlled refresh flow handles expiry.
+>>>>>>> 0cf3a160f199b748273824cff83a11825b210fe7
 
 function requireAuthHeaders(): Record<string, string> {
   const token = localStorage.getItem('auth_token');
@@ -264,6 +291,20 @@ const toArabicManifestStatus = (value: string): ManifestStatus =>
 const toArabicInspectionResult = (value: string): InspectionResult =>
   ['Passed', 'سليم'].includes(value) ? 'سليم' : ['Failed', 'مرفوض'].includes(value) ? 'مرفوض' : ['In Progress', 'قيد المعاينة'].includes(value) ? 'قيد المعاينة' : ['Pending', 'في انتظار المعاينة'].includes(value) ? 'في انتظار المعاينة' : 'يحتاج فحص';
 
+function hasCertifiedInspectionForShipment(shipmentNumber: string, manifestId?: string): boolean {
+  const shipment = detailedShipments.find((item:any) =>
+    [item.shipment_number, item.id, item.shipment_id, item.cargo_id].some(value => String(value ?? '').trim() === String(shipmentNumber).trim())
+  );
+  const identifiers = new Set([shipmentNumber, shipment?.shipment_number, shipment?.id, shipment?.shipment_id, shipment?.cargo_id]
+    .filter(value => value != null && String(value).trim()).map(value => String(value).trim()));
+  return Inspections.some(item => {
+    const record = (item as any);
+    const matchesShipment = [record.shipmentId, record.shipment_number, record.cargo_id, record.shipment_id]
+      .some(value => value != null && identifiers.has(String(value).trim()));
+    const matchesManifest = !manifestId || !record.manifestId || String(record.manifestId).trim() === String(manifestId).trim();
+    return matchesShipment && matchesManifest && item.result === 'سليم' && Boolean(String(item.certificateNumber || '').trim());
+  });
+}
 const toArabicPermitStatus = (value: string): PermitStatus => ({
   Pending: 'قيد المراجعة', Approved: 'تمت الموافقة', Rejected: 'مرفوض',
   'قيد المراجعة': 'قيد المراجعة', 'تمت الموافقة': 'تمت الموافقة', مرفوض: 'مرفوض'

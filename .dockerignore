@@ -1,0 +1,6 @@
+.git
+frontend
+legacy_sqlite_backup
+.env
+**/__pycache__
+**/uploads

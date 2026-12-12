@@ -9,7 +9,11 @@ DATABASE_URL = os.getenv(
 )
 
 # إنشاء محرك الاتصال بـ PostgreSQL
-engine = create_engine(DATABASE_URL)
+# Providers give postgres:// or postgresql://; the installed driver is psycopg v3.
+for _prefix in ("postgres://", "postgresql://"):
+    if DATABASE_URL.startswith(_prefix):
+        DATABASE_URL = "postgresql+psycopg://" + DATABASE_URL[len(_prefix):]
+engine = create_engine(DATABASE_URL, pool_pre_ping=True)
 
 # إنشاء مصنع الجلسات (كل طلب API بياخد جلسة للتعامل مع قاعدة البيانات)
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
