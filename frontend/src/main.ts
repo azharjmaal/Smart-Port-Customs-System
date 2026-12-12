@@ -260,20 +260,6 @@ const toArabicManifestStatus = (value: string): ManifestStatus =>
 const toArabicInspectionResult = (value: string): InspectionResult =>
   ['Passed', 'سليم'].includes(value) ? 'سليم' : ['Failed', 'مرفوض'].includes(value) ? 'مرفوض' : ['In Progress', 'قيد المعاينة'].includes(value) ? 'قيد المعاينة' : ['Pending', 'في انتظار المعاينة'].includes(value) ? 'في انتظار المعاينة' : 'يحتاج فحص';
 
-function hasCertifiedInspectionForShipment(shipmentNumber: string, manifestId?: string): boolean {
-  const shipment = detailedShipments.find((item:any) =>
-    [item.shipment_number, item.id, item.shipment_id, item.cargo_id].some(value => String(value ?? '').trim() === String(shipmentNumber).trim())
-  );
-  const identifiers = new Set([shipmentNumber, shipment?.shipment_number, shipment?.id, shipment?.shipment_id, shipment?.cargo_id]
-    .filter(value => value != null && String(value).trim()).map(value => String(value).trim()));
-  return Inspections.some(item => {
-    const record = (item as any);
-    const matchesShipment = [record.shipmentId, record.shipment_number, record.cargo_id, record.shipment_id]
-      .some(value => value != null && identifiers.has(String(value).trim()));
-    const matchesManifest = !manifestId || !record.manifestId || String(record.manifestId).trim() === String(manifestId).trim();
-    return matchesShipment && matchesManifest && item.result === 'سليم' && Boolean(String(item.certificateNumber || '').trim());
-  });
-}
 const toArabicPermitStatus = (value: string): PermitStatus => ({
   Pending: 'قيد المراجعة', Approved: 'تمت الموافقة', Rejected: 'مرفوض',
   'قيد المراجعة': 'قيد المراجعة', 'تمت الموافقة': 'تمت الموافقة', مرفوض: 'مرفوض'
