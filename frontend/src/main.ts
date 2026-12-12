@@ -32,15 +32,19 @@ function mapBackendRole(role: string): Role | null {
   return roles[role] ?? null;
 }
 // الاتصال المركزي بالـ Backend
-const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || (import.meta.env.PROD ? 'https://smartport-api-gateway.onrender.com' : 'http://localhost:8080')).replace(/\/$/, '');
+const API_BASE_URL = (
+  import.meta.env.VITE_API_BASE_URL ||
+  (import.meta.env.PROD
+    ? 'https://smartport-api-gateway.onrender.com'
+    : 'http://localhost:8080')
+).replace(/\/$/, '');
+
 const api = axios.create({
-<<<<<<< HEAD
   baseURL: API_BASE_URL,
   timeout: 30000,
-  headers: { Accept: 'application/json' }
-=======
-  baseURL: 'https://smartport-api-gateway.onrender.com'
->>>>>>> 5995a686ca03da73b3423214e55e83740987cf6b
+  headers: {
+    Accept: 'application/json'
+  }
 });
 
 // إرسال التوكن تلقائياً مع الطلبات
