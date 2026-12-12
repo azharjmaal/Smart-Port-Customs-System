@@ -910,3 +910,28 @@ tbody tr:last-child td {
 .archive-section > strong { display: block; margin-bottom: 5px; }
 .archive-section a { margin-inline-end: 10px; color: var(--primary, #1769aa); text-decoration: underline; }
 .archive-shipment[hidden] { display: none; }
+
+/* Phones: must stay at the end so it wins over the sticky full-height sidebar above. */
+.mobile-menu-btn { display: none; }
+@media (max-width: 700px) {
+  body { overflow-x: hidden; }
+  .layout { flex-direction: column; min-height: 100vh; }
+  .sidebar { position: static; width: 100%; min-width: 0; height: auto; max-height: none; padding: 12px; overflow: visible; }
+  .sidebar > * { display: none; }
+  .sidebar > .mobile-menu-btn { display: block; width: 100%; padding: 12px; border: 1px solid #ffffff40; border-radius: 9px; background: #ffffff14; color: #fff; font: inherit; cursor: pointer; }
+  .sidebar > .user-badge, .sidebar > .data-sync-status { display: block; margin: 8px 0 0; }
+  .sidebar:not(.menu-open) > .notification-shortcut, .sidebar:not(.menu-open) > .unified-search-form { display: none !important; }
+  .sidebar.menu-open > * { display: block; }
+  .sidebar.menu-open > .unified-search-form, .sidebar.menu-open > .notification-shortcut { display: flex; }
+  .sidebar ul { flex-direction: column; }
+  #app-content { width: 100%; min-width: 0; padding: 12px; }
+  .page-header { flex-direction: column; align-items: stretch; gap: 10px; }
+  .card-box { padding: 14px; max-width: 100%; }
+  .manifest-form, #inspection-form { grid-template-columns: 1fr; }
+  .manifest-form > *, #inspection-form > * { grid-column: 1 / -1; min-width: 0; }
+  input, select, textarea { max-width: 100%; font-size: 16px; }
+  .table-wrap, .table-container, .card-box:has(> table) { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  table { min-width: 560px; }
+  .record-status-tabs { display: flex; flex-wrap: wrap; gap: 6px; }
+  .modal-box, .modal-content { width: 94%; max-height: 90vh; overflow-y: auto; }
+}

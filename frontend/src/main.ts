@@ -210,7 +210,7 @@ interface ExitPermit {
 let ExitPermits: ExitPermit[] = [];
 const PERMISSIONS: Record<Role, string[]> = {
   admin:
-   ['/users', '/activity-logs', '/shipment-archive', '/profile'],
+   ['/users', '/activity-logs', '/profile'],
 
   'customs-officer': [
     '/',
@@ -220,7 +220,7 @@ const PERMISSIONS: Record<Role, string[]> = {
   ],
 
   inspector: [
-    '/inspection', '/inspection-register', '/shipment-archive',
+    '/inspection', '/inspection-register',
     '/reports',
     '/notifications', '/profile'
   ],
@@ -250,6 +250,7 @@ let operationalDataLoaded = false;
 let operationalDataLoading = false;
 let operationalLoadPromise: Promise<void> | null = null;
 let operationalLoadFailures = 0;
+let lastGoodRows: Record<string, unknown> = {};
 let backendNotifications: Array<{id:string; recipient:string; message:string; channel?:string; status:string; is_read?:boolean; sender?:string; sender_department?:string; recipient_username?:string; recipient_department?:string; created_at?:string; subject?:string}> = [];
 let unreadNotifications = 0;
 let backendReports: Array<{id:string; report_title:string; generated_by:string; report_type:string; summary_data:string; manifest_id?:string; note?:string; created_at?:string; note_updated_by?:string; note_updated_at?:string}> = [];
@@ -301,22 +302,23 @@ async function performOperationalDataLoad(): Promise<void> {
   operationalLoadFailures = 0;
   const syncStatus = document.getElementById('data-sync-status');
   if (syncStatus) syncStatus.textContent = 'جاري تحديث البيانات...';
-  const get = async <T,>(url: string, fallback: T): Promise<T> => {
-    try { const response = await api.get<T>(url); return response.data; }
-    catch (error) { operationalLoadFailures += 1; console.error(`Failed to load ${url}`, error); return fallback; }
+  const get = async <T,>(url: string): Promise<T> => {
+    try { const response = await api.get<T>(url); lastGoodRows[url] = response.data; return response.data; }
+    catch (error: any) { if (error?.response?.status !== 403) operationalLoadFailures += 1; // 403 = not this role's data
+      console.error(`Failed to load ${url}`, error); return (lastGoodRows[url] ?? []) as T; }
   };
   try {
     const [cargoRows, inspectionRows, permitRows, assessmentRows, exitRows, notificationRows, reportRows, activityRows, shipmentRows, customsInvoiceRows] = await Promise.all([
-      get<any[]>('/cargo/', Manifests as any),
-      get<any[]>('/inspections/', Inspections as any),
-      get<any[]>('/customs/permits', Permits as any),
-      get<any[]>('/customs/assessments', CustomsAssessments as any),
-      get<any[]>('/customs/exit-permits', ExitPermits as any),
-      get<any[]>('/notifications/', backendNotifications as any),
-      get<any[]>('/reports/', backendReports as any),
-      get<any[]>('/reports/activity-logs', backendActivityLogs as any),
-      get<any[]>('/shipments/', detailedShipments),
-      (getUser()?.role === 'customs-officer' || getUser()?.role === 'admin' ? get<any[]>('/customs-finance/invoices', [] as any[]) : Promise.resolve([] as any[]))
+      get<any[]>('/cargo/'),
+      get<any[]>('/inspections/'),
+      get<any[]>('/customs/permits'),
+      get<any[]>('/customs/assessments'),
+      get<any[]>('/customs/exit-permits'),
+      get<any[]>('/notifications/'),
+      get<any[]>('/reports/'),
+      get<any[]>('/reports/activity-logs'),
+      get<any[]>('/shipments/'),
+      (getUser()?.role === 'customs-officer' || getUser()?.role === 'admin' ? get<any[]>('/customs-finance/invoices') : Promise.resolve([] as any[]))
     ]);
     (window as any).__customsPaidShipments = new Set((customsInvoiceRows || []).filter((x:any)=>x.status==='Paid' && Number(x.balance)===0).map((x:any)=>String(x.shipment_number)));
     detailedShipments = shipmentRows;
@@ -466,7 +468,6 @@ function renderDashboard(user: SessionUser): string {
         <span class="status-pill ${statusClass(item.status)}">
           ${item.status}
         </span>
-        ${item.status !== 'معتمد' ? `<button class="status-btn" data-action="approve-manifest" data-manifest="${escapeHtml(item.id)}">اعتماد المانيفست</button>` : ''}
       </td>
     </tr>
   `).join('');
@@ -1000,9 +1001,17 @@ async function loadBrokerDirectory(): Promise<void> {
     directoryUsers = Array.isArray(response.data) ? response.data : [];
     const brokers = directoryUsers.filter(u => u.is_active && u.role === 'CustomsOfficer');
     const options = '<option value="">اختر المخلص الجمركي</option>' + brokers.map(u => `<option value="${u.id}">${escapeHtml(u.username)} — ${escapeHtml(u.email)}</option>`).join('');
+    const chosenBroker = select?.value || '';
     if (select) select.innerHTML = brokers.length ? options : '<option value="">لا توجد حسابات مخلصين نشطة؛ أضف حساباً من إدارة المستخدمين</option>';
+    if (select && brokers.some(u => String(u.id) === chosenBroker)) select.value = chosenBroker;
     if (reassignmentSelect) reassignmentSelect.innerHTML = brokers.length ? options : '<option value="">لا توجد حسابات مخلصين نشطة</option>';
   } catch { if (select) select.innerHTML = '<option value="">تعذر تحميل قائمة المخلصين</option>'; if (reassignmentSelect) reassignmentSelect.innerHTML = '<option value="">تعذر تحميل قائمة المخلصين</option>'; }
+}
+
+function renderManifestApprovalCard(): string {
+  if (!['port', 'admin'].includes(String(getUser()?.role || ''))) return '';
+  const rows = Manifests.filter(m => m.status === 'قيد المراجعة').map(m => `<tr><td>${escapeHtml(m.id)}</td><td>${escapeHtml(m.vessel)}</td><td>${detailedShipments.filter((x:any) => String(x.manifest_id) === m.id).length}</td><td><button type="button" class="status-btn" data-action="approve-manifest" data-manifest="${escapeHtml(m.id)}">اعتماد المانيفست</button></td></tr>`).join('');
+  return `<section class="card-box"><h3>اعتماد المانيفست</h3><p class="form-note">أضيفي كل شحنات المانيفست أولاً، ثم اعتمديه.</p><div class="table-wrap"><table><thead><tr><th>رقم المانيفست</th><th>السفينة</th><th>عدد الشحنات</th><th>الإجراء</th></tr></thead><tbody>${rows || '<tr><td colspan="4">لا توجد مانيفستات في انتظار الاعتماد.</td></tr>'}</tbody></table></div></section>`;
 }
 
 function renderShipmentManagementPage(): string {
@@ -1024,7 +1033,8 @@ function renderShipmentManagementPage(): string {
     <label>قيمة البضاعة<input name="goodsValue" type="number" min="0" step="0.01"></label>
     <label>عملة قيمة البضاعة<select name="currency"><option value="USD">دولار أمريكي</option><option value="SDG">جنيه سوداني</option></select></label>
     <button type="submit" class="add-btn">إضافة الشحنة للمانيفست</button>
-  </form></section>`;
+  </form></section>
+  ${renderManifestApprovalCard()}`;
 }
 
 function renderShipmentRegisterPage(): string {
@@ -1121,7 +1131,6 @@ function renderInspectionsTable(): string {
 
         <div class="form-note">رقم شهادة المعاينة يُنشأ تلقائياً عند اعتماد نتيجة سليمة.</div>
 
-        <label>الكمية التي تمت معاينتها<input name="inspectedQuantity" type="number" min="0" step="0.01"></label>
         <label>الاختلافات المكتشفة<input name="discrepancies" placeholder="لا توجد / اذكر الاختلاف"></label>
         <label>توصية المفتش<select name="recommendation"><option value="">اختر التوصية</option><option value="مطابقة">مطابقة</option><option value="إحالة لمراجعة إضافية">إحالة لمراجعة إضافية</option><option value="إيقاف الإجراءات">إيقاف الإجراءات</option></select></label>
         <label class="full-width">
@@ -1141,8 +1150,7 @@ function renderInspectionsTable(): string {
 
 function renderManifestRegisterPage(): string {
   const visible = manifestStatusFilter === 'all' ? Manifests : Manifests.filter(x=>x.status===manifestStatusFilter);
-  const canApproveManifest = ['port', 'admin'].includes(String(getUser()?.role || '').toLowerCase());
-  const rows = visible.map(item => { const related=detailedShipments.filter((x:any)=>String(x.manifest_id)===item.id); const paid=related.filter((x:any)=>x.port_fees_paid).length; const approveAction = canApproveManifest && item.status === 'قيد المراجعة' ? `<button class="status-btn" data-action="approve-manifest" data-manifest="${escapeHtml(item.id)}">اعتماد المانيفست</button>` : item.status === 'معتمد' ? 'تم الاعتماد' : '—'; return `<tr><td><button class="text-link-btn" data-action="manifest-details" data-manifest="${escapeHtml(item.id)}">${escapeHtml(item.id)}</button></td><td>${escapeHtml(item.vessel)}</td><td>${escapeHtml(item.voyage)}</td><td>${escapeHtml(item.agent)}</td><td>${related.length ? escapeHtml([...new Set(related.map((x:any)=>x.assigned_broker_username).filter(Boolean))].join('، ') || '—') : '—'}</td><td>${escapeHtml(item.eta)}</td><td>${escapeHtml(item.receptionPort)}</td><td>${related.reduce((sum:number,x:any)=>sum+Number(x.containers||0),0)}</td><td><span class="status-pill ${statusClass(item.status)}">${item.status}</span></td><td>${approveAction}</td><td>${related.length ? `${paid} من ${related.length} شحنة سددت رسوم الميناء` : 'لا توجد شحنات بعد'}</td><td>${related.length ? `${related.filter((x:any)=>Boolean(x.final_release_number)).length} من ${related.length} شحنة صدر لها إفراج جمركي` : 'لا توجد شحنات بعد'}</td></tr>`; }).join('');
+  const rows = visible.map(item => { const related=detailedShipments.filter((x:any)=>String(x.manifest_id)===item.id); const paid=related.filter((x:any)=>x.port_fees_paid).length; const approveAction = item.status === 'قيد المراجعة' ? 'في انتظار الاعتماد' : item.status === 'معتمد' ? 'تم الاعتماد' : '—'; return `<tr><td><button class="text-link-btn" data-action="manifest-details" data-manifest="${escapeHtml(item.id)}">${escapeHtml(item.id)}</button></td><td>${escapeHtml(item.vessel)}</td><td>${escapeHtml(item.voyage)}</td><td>${escapeHtml(item.agent)}</td><td>${related.length ? escapeHtml([...new Set(related.map((x:any)=>x.assigned_broker_username).filter(Boolean))].join('، ') || '—') : '—'}</td><td>${escapeHtml(item.eta)}</td><td>${escapeHtml(item.receptionPort)}</td><td>${related.reduce((sum:number,x:any)=>sum+Number(x.containers||0),0)}</td><td><span class="status-pill ${statusClass(item.status)}">${item.status}</span></td><td>${approveAction}</td><td>${related.length ? `${paid} من ${related.length} شحنة سددت رسوم الميناء` : 'لا توجد شحنات بعد'}</td><td>${related.length ? `${related.filter((x:any)=>Boolean(x.final_release_number)).length} من ${related.length} شحنة صدر لها إفراج جمركي` : 'لا توجد شحنات بعد'}</td></tr>`; }).join('');
   return `<div class="page-header"><div><h2>سجل بيانات المانيفست</h2><p class="page-subtitle">اختاري حالة المانيفست لعرض السجلات المطابقة فقط.</p></div><button class="secondary-btn" data-action="back-to-manifest">العودة لتسجيل مانيفست</button></div>
   <div class="record-status-tabs"><button data-action="manifest-filter" data-filter="all" class="${manifestStatusFilter==='all'?'active':''}">الكل (${Manifests.length})</button><button data-action="manifest-filter" data-filter="قيد المراجعة" class="${manifestStatusFilter==='قيد المراجعة'?'active':''}">قيد المراجعة (${Manifests.filter(x=>x.status==='قيد المراجعة').length})</button><button data-action="manifest-filter" data-filter="معتمد" class="${manifestStatusFilter==='معتمد'?'active':''}">معتمد (${Manifests.filter(x=>x.status==='معتمد').length})</button><button data-action="manifest-filter" data-filter="إفراج جزئي" class="${manifestStatusFilter==='إفراج جزئي'?'active':''}">إفراج جزئي (${Manifests.filter(x=>x.status==='إفراج جزئي').length})</button><button data-action="manifest-filter" data-filter="تم الإفراج النهائي" class="${manifestStatusFilter==='تم الإفراج النهائي'?'active':''}">تم الإفراج النهائي (${Manifests.filter(x=>x.status==='تم الإفراج النهائي').length})</button></div>
   <section class="card-box"><div class="table-wrap"><table><thead><tr><th>رقم المانيفست</th><th>السفينة</th><th>الرحلة</th><th>الوكيل الملاحي</th><th>المخلصون حسب الشحنات</th><th>الوصول المتوقع</th><th>ميناء الاستقبال</th><th>إجمالي الحاويات</th><th>الحالة</th><th>إجراء الاعتماد</th><th>سداد رسوم الشحنات</th><th>الإفراج عن الشحنات</th></tr></thead><tbody>${rows||'<tr><td colspan="12">لا توجد مانيفستات في الحالة المحددة.</td></tr>'}</tbody></table></div></section>`;
@@ -1498,12 +1506,15 @@ function populateNotificationRecipients(): void {
   const type = (document.getElementById('notification-recipient-type') as HTMLSelectElement | null)?.value || 'individual';
   const target = document.getElementById('notification-recipient-target') as HTMLSelectElement | null;
   if (!target) return;
+  const chosen = target.value;
+  const others = directoryUsers.filter(u => u.username !== getUser()?.username);
   if (type === 'department') {
-    const departments = [...new Set(directoryUsers.map(u => u.department || 'غير محدد'))];
+    const departments = [...new Set(others.map(u => u.department || 'غير محدد'))];
     target.innerHTML = '<option value="">اختر الإدارة</option>' + departments.map(d => `<option value="${escapeHtml(d)}">${escapeHtml(d)}</option>`).join('');
   } else {
-    target.innerHTML = '<option value="">اختر الموظف</option>' + directoryUsers.map(u => `<option value="${u.id}">${escapeHtml(u.username)} — ${escapeHtml(u.email)}</option>`).join('');
+    target.innerHTML = '<option value="">اختر الموظف</option>' + others.map(u => `<option value="${u.id}">${escapeHtml(u.username)} — ${escapeHtml(u.email)}</option>`).join('');
   }
+  if (Array.from(target.options).some(option => option.value === chosen)) target.value = chosen;
 }
 function renderNotificationsPage(): string {
   return `<div class="page-header"><div><h2>الرسائل</h2><p class="page-subtitle">إرسال الرسائل ومتابعة سجلها.</p></div></div>
@@ -1719,7 +1730,13 @@ const views: Record<string, string> = {
 
 
 async function loadProfilePage(): Promise<void> {
-  try { const r = await api.get('/auth/profile'); const content = document.getElementById('app-content'); if (content) content.innerHTML = renderProfilePage(r.data); }
+  try {
+    const r = await api.get('/auth/profile');
+    const unchanged = JSON.stringify(r.data) === JSON.stringify(lastProfile) && Boolean(document.getElementById('profile-form'));
+    lastProfile = r.data;
+    const content = document.getElementById('app-content');
+    if (content && !unchanged && !formDirty && window.location.pathname === '/profile') content.innerHTML = renderProfilePage(r.data);
+  }
   catch (e:any) { const content = document.getElementById('app-content'); if (content) content.innerHTML = `<section class="card-box">${escapeHtml(e?.response?.data?.detail || 'تعذر تحميل الملف الشخصي')}</section>`; }
 }
 
@@ -1788,6 +1805,7 @@ function performLogout(reason = 'manual'): void {
   const user = getUser();
   if (user) logActivity('تسجيل خروج', reason === 'timeout' ? 'تم تسجيل الخروج تلقائياً بسبب عدم النشاط' : `قام المستخدم ${user.name} بتسجيل الخروج من النظام`);
   localStorage.removeItem('auth_user'); localStorage.removeItem('auth_token');
+  lastGoodRows = {}; lastProfile = null; backendUsers = [];
   const warning = document.getElementById('session-warning'); if (warning) warning.style.display = 'none';
   window.history.pushState({}, '', '/'); router();
 }
@@ -1798,7 +1816,8 @@ function markUserActivity(): void {
 }
 // Background refresh must not redraw the page while a form holds unsaved input.
 let formDirty = false;
-const markFormDirty = (event: Event) => { if ((event.target as HTMLElement).closest?.('form')) formDirty = true; };
+const markFormDirty = (event: Event) => { const form = (event.target as HTMLElement).closest?.('form');
+  if (form && form.id !== 'unified-search-form') formDirty = true; };
 document.addEventListener('input', markFormDirty, true);
 document.addEventListener('change', markFormDirty, true);
 document.addEventListener('reset', () => { formDirty = false; }, true);
@@ -1833,41 +1852,10 @@ function startInactivityMonitor(): void {
   }, 5000);
 }
 
-function router(): void {
-  formDirty = false;
-  const user = getUser();
-  const loginEl = document.getElementById('login-screen') as HTMLElement | null;
-  const mainEl = document.getElementById('main-layout') as HTMLElement | null;
+let renderedDataSignature = '';
+let lastProfile: any = null;
 
-  if (!user) {
-    if (loginEl) loginEl.style.display = 'grid';
-    if (mainEl) mainEl.style.display = 'none';
-    return;
-  }
-
-  if (loginEl) loginEl.style.display = 'none';
-  if (mainEl) mainEl.style.display = 'flex';
-  if (!operationalDataLoaded && !operationalDataLoading) {
-    void loadOperationalData().then(() => router());
-  }
-  applyPermissions(user);
-
- const allowed = PERMISSIONS[user.role];
-let path = window.location.pathname;
-
-if (!allowed.includes(path)) {
-  const defaultPages: Record<Role, string> = {
-    admin: '/users',
-    'customs-officer': '/',
-    inspector: '/inspection',
-    port: '/port',
-    accountant: '/accounts'
-  };
-
-  path = defaultPages[user.role];
-  window.history.replaceState({}, '', path);
-}
-
+function buildPageHtml(path: string, user: SessionUser): string {
   let pageHtml: string;
   if (path === '/') pageHtml = renderDashboard(user);
   else if (path === '/customs-permits') pageHtml = renderCustomsDepartmentPage('customs-permits', 'إدارة التصاريح');
@@ -1888,10 +1876,51 @@ if (!allowed.includes(path)) {
   else if (path === '/shipment-archive') pageHtml = renderShipmentArchivePage();
   else if (path === '/notifications') pageHtml = renderNotificationsPage();
   else if (path === '/activity-logs') pageHtml = renderActivityLogsPage();
-  else if (path === '/profile') pageHtml = '<section class="card-box">جاري تحميل الملف الشخصي...</section>';
+  else if (path === '/profile') pageHtml = (lastProfile ? renderProfilePage(lastProfile) : '<section class="card-box">جاري تحميل الملف الشخصي...</section>');
   else pageHtml = views[path] || '<div class="card-box">الصفحة غير متاحة.</div>';
+  return pageHtml;
+}
+
+function router(): void {
+  formDirty = false;
+  const user = getUser();
+  const loginEl = document.getElementById('login-screen') as HTMLElement | null;
+  const mainEl = document.getElementById('main-layout') as HTMLElement | null;
+
+  if (!user) {
+    if (loginEl) loginEl.style.display = 'grid';
+    if (mainEl) mainEl.style.display = 'none';
+    return;
+  }
+
+  if (loginEl) loginEl.style.display = 'none';
+  if (mainEl) mainEl.style.display = 'flex';
+  if (!operationalDataLoaded && !operationalDataLoading) {
+    void loadOperationalData().then(() => { if (!['/users', '/profile'].includes(window.location.pathname)) router(); });
+  }
+  applyPermissions(user);
+
+ const allowed = PERMISSIONS[user.role];
+let path = window.location.pathname;
+
+if (!allowed.includes(path)) {
+  const defaultPages: Record<Role, string> = {
+    admin: '/users',
+    'customs-officer': '/',
+    inspector: '/inspection',
+    port: '/port',
+    accountant: '/accounts'
+  };
+
+  path = defaultPages[user.role];
+  window.history.replaceState({}, '', path);
+}
+
+  const pageHtml = buildPageHtml(path, user);
 const content = document.getElementById('app-content');
 if (content) content.innerHTML = pageHtml;
+renderedDataSignature = dataSignature();
+if (path === '/users' && backendUsers.length) renderBackendUsers(backendUsers);
 if (path === '/') ['customs-permits','customs-assessment','general-review'].forEach(id => { const panel = content?.querySelector<HTMLElement>(`#${id}`); if (panel) panel.hidden = true; });
 // اجعل أول حقل في نموذج الصفحة هو موضع التركيز عند فتح شاشة المخلص/الميناء.
 {
@@ -2234,7 +2263,7 @@ document.addEventListener('submit', async (event) => {
       const checks = Array.from(form.querySelectorAll<HTMLInputElement>('input[name="inspection_checks"]:checked')).map(x => x.value);
       const created = await api.post('/inspections/', {
         cargo_id: shipmentId, manifest_id: manifestId,
-        inspection_date: null, inspection_type: value('inspectionType'), inspected_quantity: value('inspectedQuantity') ? Number(value('inspectedQuantity')) : null,
+        inspection_date: null, inspection_type: value('inspectionType'),
         discrepancies: value('discrepancies') || null, recommendation: value('recommendation') || null,
         status: result === 'سليم' ? 'Passed' : 'Failed', certificate_number: certificateNumber, notes: value('notes'), checklist: checks
       }, { headers: requireAuthHeaders() });
@@ -2319,7 +2348,7 @@ document.addEventListener('submit', async (event) => {
       const channel = value('channel') || 'System';
       const recipientType = value('recipient_type');
       const target = value('recipient_target');
-      const targets = recipientType === 'department' ? directoryUsers.filter(u => (u.department || 'غير محدد') === target) : directoryUsers.filter(u => String(u.id) === target);
+      const targets = recipientType === 'department' ? directoryUsers.filter(u => (u.department || 'غير محدد') === target && u.username !== getUser()?.username) : directoryUsers.filter(u => String(u.id) === target);
       if (!targets.length) throw new Error('اختر موظفاً أو إدارة لديها موظفون نشطون.');
       const deliveries = await Promise.all(targets.map(async person => {
         const recipient = channel === 'Email' ? person.email : person.username;
@@ -2858,8 +2887,74 @@ document.addEventListener('change', (event) => {
 });
 // تشغيل النظام واستعادة الجلسة المحفوظة عند فتح الصفحة
 router();
-// Refresh operational records periodically; background polling does not reset inactivity timer.
-window.setInterval(() => { if (getUser() && !operationalDataLoading) { const active = document.activeElement as HTMLElement | null; const editing = !!active && ['INPUT', 'TEXTAREA', 'SELECT'].includes(active.tagName); const modalOpen = Array.from(document.querySelectorAll<HTMLElement>('.modal-overlay')).some(el => getComputedStyle(el).display !== 'none'); operationalDataLoaded = false; void loadOperationalData().then(() => { updateNotificationBadge(); if (!editing && !modalOpen && !formDirty) router(); }); } }, 5000);
+// Pick up records saved by other departments, redrawing only when something really changed.
+function dataSignature(): string {
+  return JSON.stringify([Manifests, Inspections, Permits, CustomsAssessments, ExitPermits, detailedShipments,
+    backendNotifications, backendReports, backendActivityLogs, [...((window as any).__customsPaidShipments || [])]]);
+}
+
+// The user is typing: only add the new records to the drop-down lists, keeping every entered value.
+function refreshSelectOptions(user: SessionUser): void {
+  const content = document.getElementById('app-content');
+  if (!content) return;
+  const fresh = document.createElement('template');
+  fresh.innerHTML = buildPageHtml(window.location.pathname, user);
+  content.querySelectorAll<HTMLSelectElement>('form[id] select[name]').forEach(select => {
+    if (['shipment-broker-select', 'notification-recipient-target', 'broker-reassign-select'].includes(select.id)) return;
+    const next = fresh.content.querySelector<HTMLSelectElement>(`#${select.closest('form')!.id} select[name="${select.name}"]`);
+    if (!next || next.innerHTML === select.innerHTML) return;
+    const chosen = select.value;
+    select.innerHTML = next.innerHTML;
+    if (Array.from(select.options).some(option => option.value === chosen)) select.value = chosen;
+  });
+}
+
+// Redraw without closing the opened archive files or moving the page.
+function rerenderKeepingView(): void {
+  const content = document.getElementById('app-content');
+  const opened = Array.from(content?.querySelectorAll('details.archive-shipment[open] summary strong') || []).map(x => x.textContent);
+  const search = document.getElementById('shipment-archive-search') as HTMLInputElement | null;
+  const query = search?.value || '';
+  const searching = Boolean(search) && document.activeElement === search;
+  const pageTop = window.scrollY, contentTop = content?.scrollTop || 0;
+  router();
+  content?.querySelectorAll<HTMLDetailsElement>('details.archive-shipment').forEach(item => {
+    if (opened.includes(item.querySelector('summary strong')?.textContent || '')) item.open = true;
+  });
+  const nextSearch = document.getElementById('shipment-archive-search') as HTMLInputElement | null;
+  if (nextSearch && query) { nextSearch.value = query; nextSearch.dispatchEvent(new Event('input', { bubbles: true })); }
+  if (nextSearch && searching) requestAnimationFrame(() => nextSearch.focus({ preventScroll: true }));
+  window.scrollTo(0, pageTop); if (content) content.scrollTop = contentTop;
+}
+
+window.setInterval(() => {
+  if (!getUser() || operationalDataLoading || document.hidden) return;
+  void loadOperationalData().then(() => {
+    const user = getUser();
+    if (!user) return;
+    updateNotificationBadge();
+    const path = window.location.pathname;
+    if (path === '/users' || path === '/profile') return; // these pages load their own data
+    if (Array.from(document.querySelectorAll<HTMLElement>('.modal-overlay')).some(el => getComputedStyle(el).display !== 'none')) return;
+    // Accounts tables are filled from their own endpoints; update them in place.
+    if (path === '/accounts' || path === '/customs-accounts') {
+      if (formDirty || document.activeElement?.tagName === 'SELECT') return;
+      void (path === '/accounts' ? loadFinancePageData() : loadCustomsAccountsData());
+      if (path === '/accounts') return;
+    }
+    if (dataSignature() === renderedDataSignature) return;
+    if (formDirty) refreshSelectOptions(user);
+    else if (path !== '/customs-accounts') rerenderKeepingView();
+  });
+}, 8000);
 
 // JWT renewal is handled only by startInactivityMonitor to avoid concurrent refresh requests.
 
+// Phone screens: the side menu is folded behind a button and closes after choosing a page.
+document.addEventListener('click', event => {
+  const element = event.target as HTMLElement;
+  const sidebar = document.querySelector('.sidebar');
+  const button = document.getElementById('mobile-menu-btn');
+  if (element.closest('#mobile-menu-btn')) button?.setAttribute('aria-expanded', String(sidebar?.classList.toggle('menu-open')));
+  else if (element.closest('.sidebar a[data-link]')) { sidebar?.classList.remove('menu-open'); button?.setAttribute('aria-expanded', 'false'); window.scrollTo(0, 0); }
+});

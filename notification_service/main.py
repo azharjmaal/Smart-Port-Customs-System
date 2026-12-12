@@ -2,6 +2,7 @@ import os, smtplib
 from email.message import EmailMessage
 from datetime import datetime, timezone
 from typing import List, Optional
+from urllib.parse import unquote
 from fastapi import FastAPI, HTTPException, status, Header
 from pydantic import BaseModel
 from database import notifications_collection
@@ -41,8 +42,8 @@ def send_email(recipient: str, subject: str, body: str) -> None:
 
 def notification_helper(item) -> dict:
     return {"id": str(item["_id"]), "recipient": item.get("recipient"), "recipient_username": item.get("recipient_username"),
-            "recipient_department": item.get("recipient_department"), "sender": item.get("created_by"),
-            "sender_department": item.get("sender_department"), "subject": item.get("subject"),
+            "recipient_department": item.get("recipient_department"), "sender": unquote(item.get("created_by") or ""),
+            "sender_department": unquote(item.get("sender_department") or ""), "subject": item.get("subject"),
             "message": item.get("message"), "channel": item.get("channel"), "status": item.get("status"),
             "is_read": bool(item.get("is_read", False)), "created_at": item.get("created_at"), "manifest_id": item.get("manifest_id")}
 
@@ -52,6 +53,8 @@ def notification_root():
 
 @app.post("/notifications/", status_code=status.HTTP_201_CREATED)
 def create_notification(notification: NotificationModel, x_user_name: Optional[str] = Header(default=None), x_user_department: Optional[str] = Header(default=None)):
+    x_user_name = unquote(x_user_name) if x_user_name else None
+    x_user_department = unquote(x_user_department) if x_user_department else None
     channel = notification.channel.strip().lower()
     if channel == "sms":
         raise HTTPException(status_code=400, detail="SMS delivery is disabled. Use System or Email.")
@@ -93,6 +96,8 @@ def notify_department(payload: dict, x_service_key: Optional[str] = Header(defau
 
 @app.get("/notifications/", response_model=List[dict])
 def get_all_notifications(x_user_name: Optional[str] = Header(default=None), x_user_department: Optional[str] = Header(default=None)):
+    x_user_name = unquote(x_user_name) if x_user_name else None
+    x_user_department = unquote(x_user_department) if x_user_department else None
     clauses = []
     if x_user_name: clauses.extend([{"recipient_username": x_user_name}, {"recipient": x_user_name}])
     if x_user_department: clauses.append({"recipient_department": x_user_department})
@@ -101,12 +106,14 @@ def get_all_notifications(x_user_name: Optional[str] = Header(default=None), x_u
 
 @app.get("/notifications/by-manifest/{manifest_id}")
 def notifications_by_manifest(manifest_id: str, x_user_name: Optional[str] = Header(default=None)):
+    x_user_name = unquote(x_user_name) if x_user_name else None
     query = {"manifest_id": manifest_id}
     if x_user_name: query["$or"] = [{"recipient_username": x_user_name}, {"recipient": x_user_name}]
     return [notification_helper(item) for item in notifications_collection.find(query).sort("created_at", -1)]
 
 @app.get("/notifications/unread-count")
 def unread_count(x_user_name: Optional[str] = Header(default=None)):
+    x_user_name = unquote(x_user_name) if x_user_name else None
     query = {"is_read": {"$ne": True}}
     if x_user_name: query["$or"] = [{"recipient_username": x_user_name}, {"recipient": x_user_name}]
     return {"count": notifications_collection.count_documents(query)}
@@ -117,6 +124,7 @@ def mark_notification_read(notification_id: str, payload: NotificationRead, x_us
     from bson.errors import InvalidId
     try: oid = ObjectId(notification_id)
     except InvalidId: raise HTTPException(400, "Invalid notification ID")
+    x_user_name = unquote(x_user_name) if x_user_name else None
     ownership = {"_id": oid}
     if x_user_name: ownership["$or"] = [{"recipient_username": x_user_name}, {"recipient": x_user_name}]
     result = notifications_collection.update_one(ownership, {"$set": {"is_read": payload.is_read, "read_at": datetime.now(timezone.utc).isoformat() if payload.is_read else None}})
