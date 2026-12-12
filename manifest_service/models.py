@@ -2,35 +2,20 @@ from sqlalchemy import Column, Float, Integer, String, Boolean, ForeignKey, Date
 from database import Base
 
 class Cargo(Base):
+    """Manifest-level record: one row per voyage/manifest."""
     __tablename__ = "cargo"
     id = Column(Integer, primary_key=True, index=True)
     tracking_number = Column(String, unique=True, index=True, nullable=False)
-    description = Column(String, nullable=True)
-    shipper = Column(String, nullable=True)
-    consignee = Column(String, nullable=True)
-    commodity = Column(String, nullable=True)
-    quantity = Column(Integer, nullable=True)
-    weight = Column(Float, nullable=True)
-    origin_port = Column(String, nullable=True)
-    shipping_date = Column(String, nullable=True)
-    destination = Column(String, nullable=True)
-    reception_port = Column(String, nullable=True)
-    customs_broker = Column(String, nullable=True)
-    broker_user_id = Column(Integer, nullable=True, index=True)
-    broker_username = Column(String, nullable=True)
     vessel = Column(String, nullable=True)
     voyage = Column(String, nullable=True)
     agent = Column(String, nullable=True)
     eta = Column(String, nullable=True)
+    origin_port = Column(String, nullable=True)
+    destination = Column(String, nullable=True)
+    reception_port = Column(String, nullable=True)
+    shipping_date = Column(String, nullable=True)
     submitted_at = Column(String, nullable=True)
-    containers = Column(Integer, nullable=True)
     status = Column(String, nullable=False, default="Pending")
-    port_fees_amount = Column(Float, nullable=True)
-    port_fees_currency = Column(String, nullable=True)
-    port_fees_paid = Column(Boolean, nullable=False, default=False)
-    final_release_number = Column(String, nullable=True)
-    final_released_at = Column(String, nullable=True)
-    final_released_by = Column(String, nullable=True)
 
 
 class Shipment(Base):
@@ -39,6 +24,9 @@ class Shipment(Base):
     shipment_number = Column(String, unique=True, index=True, nullable=False)
     manifest_id = Column(String, ForeignKey("cargo.tracking_number", ondelete="CASCADE"), index=True, nullable=False)
     goods_description = Column(String, nullable=False)
+    shipper = Column(String, nullable=True)
+    consignee = Column(String, nullable=True)
+    containers = Column(Integer, nullable=True)
     commodity = Column(String, nullable=True)
     goods_type = Column(String, nullable=True)
     goods_category = Column(String, nullable=True)

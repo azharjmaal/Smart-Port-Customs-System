@@ -25,7 +25,11 @@ SERVICES = {
 app = FastAPI(title="Port System API Gateway")
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173", "http://localhost:5174", "http://127.0.0.1:5174"],
+    allow_origins=[
+        "http://localhost:5173", "http://127.0.0.1:5173",
+        "http://localhost:5174", "http://127.0.0.1:5174",
+        os.getenv("FRONTEND_ORIGIN", "https://smartport-frontend.onrender.com"),
+    ],
     allow_origin_regex=r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$",
     allow_credentials=True,
     allow_methods=["*"],
@@ -53,7 +57,9 @@ def roles_allowed(*allowed: str):
 
 async def proxy(request: Request, base_url: str, target_path: str, user: dict | None = None):
     url = f"{base_url.rstrip('/')}/{target_path.lstrip('/')}" if target_path else base_url.rstrip("/") + "/"
-    headers = {k: v for k, v in request.headers.items() if k.lower() not in {"host", "content-length", "connection"}}
+    headers = {k: v for k, v in request.headers.items() if k.lower() not in {"host", "content-length", "connection", "accept-encoding"}}
+    # Avoid upstream Brotli/Zstandard payloads being relayed with mismatched headers.
+    headers["Accept-Encoding"] = "identity"
     if user:
         # HTTP header values must be ASCII. User names/departments may be Arabic,
         # so percent-encode them before forwarding to downstream services.

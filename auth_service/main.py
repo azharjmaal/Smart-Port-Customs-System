@@ -8,6 +8,7 @@ from datetime import datetime, timedelta, timezone
 from jose import jwt, JWTError
 from passlib.context import CryptContext
 from sqlalchemy.orm import Session
+from sqlalchemy import func
 from models import User
 from schemas import UserModel, RoleUpdateModel, AdminCreateUserModel, AdminUpdateUserModel
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
@@ -25,7 +26,11 @@ def startup_event():
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173", "http://localhost:5174", "http://127.0.0.1:5174"],
+    allow_origins=[
+        "http://localhost:5173", "http://127.0.0.1:5173",
+        "http://localhost:5174", "http://127.0.0.1:5174",
+        os.getenv("FRONTEND_ORIGIN", "https://smartport-frontend.onrender.com"),
+    ],
     allow_origin_regex=r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$",
     allow_credentials=True,
     allow_methods=["*"],
@@ -51,7 +56,8 @@ def create_first_admin():
     password = os.getenv("FIRST_ADMIN_PASSWORD")
 
     if not username or not email or not password:
-        raise RuntimeError("First admin environment variables are missing")
+        print("FIRST_ADMIN_USERNAME/EMAIL/PASSWORD not fully configured; skipping bootstrap admin creation. Existing accounts remain available.")
+        return
 
     db = next(get_db())
 
@@ -245,7 +251,8 @@ def refresh_access_token(current_user: User = Depends(get_current_user)):
 @app.post("/auth/login")
 def login_user(user: LoginModel, db: Session = Depends(get_db)):
     # 1. البحث عن المستخدم
-    db_user = db.query(User).filter(User.username == user.username).first()
+    normalized_username = user.username.strip().lower()
+    db_user = db.query(User).filter(func.lower(User.username) == normalized_username).first()
 
     # 2. التحقق من بيانات الدخول
     if not db_user or not verify_password(user.password, db_user.hashed_password):

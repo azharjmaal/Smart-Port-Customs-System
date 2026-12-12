@@ -5,7 +5,7 @@ from sqlalchemy.orm import sessionmaker, declarative_base
 # يقرأ الرابط من متغيرات البيئة (.env) ولو ما لقى يستخدم القيمة الافتراضية
 DATABASE_URL = os.getenv(
     "POSTGRES_AUTH_URL",
-    "postgresql://admin:password123@postgres_db:5432/port_customs_db"
+    "postgresql+psycopg://admin:password123@postgres_db:5432/port_customs_db"
 )
 
 # إنشاء محرك الاتصال بـ PostgreSQL

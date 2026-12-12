@@ -33,8 +33,11 @@ function mapBackendRole(role: string): Role | null {
 }
 
 // الاتصال المركزي بالـ Backend
+const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || (import.meta.env.PROD ? 'https://smartport-api-gateway.onrender.com' : 'http://localhost:8080')).replace(/\/$/, '');
 const api = axios.create({
-  baseURL: 'http://localhost:8080'
+  baseURL: API_BASE_URL,
+  timeout: 30000,
+  headers: { Accept: 'application/json' }
 });
 
 // إرسال التوكن تلقائياً مع الطلبات
@@ -51,15 +54,7 @@ api.interceptors.request.use((config) => {
   return config;
 });
 
-api.interceptors.response.use((response) => response, (error) => {
-  if (error?.response?.status === 401 && localStorage.getItem('auth_user')) {
-    localStorage.removeItem('auth_user');
-    localStorage.removeItem('auth_token');
-    window.history.replaceState({}, '', '/');
-    router();
-  }
-  return Promise.reject(error);
-});
+// Do not erase the browser session on arbitrary API 401 responses; the controlled refresh flow handles expiry.
 
 function requireAuthHeaders(): Record<string, string> {
   const token = localStorage.getItem('auth_token');
@@ -122,19 +117,10 @@ interface ManifestItem {
   vessel: string;
   voyage: string;
   agent: string;
-  customsBroker: string;
-  broker_username?: string;
   eta: string;
   receptionPort: string;
   submittedAt: string;
-  containers: number;
   status: ManifestStatus;
-
-  portFeesAmount?: number;
-  portFeesCurrency?: string;
-  portFeesPaid?: boolean;
-  finalReleaseNumber?: string;
-  finalReleasedAt?: string;
 }
 
 interface Shipment {
@@ -244,6 +230,7 @@ let directoryUsers: BackendUser[] = [];
 let backendUsers: BackendUser[] = [];
 let operationalDataLoaded = false;
 let operationalDataLoading = false;
+let operationalLoadPromise: Promise<void> | null = null;
 let operationalLoadFailures = 0;
 let backendNotifications: Array<{id:string; recipient:string; message:string; channel?:string; status:string; is_read?:boolean; sender?:string; sender_department?:string; recipient_username?:string; recipient_department?:string; created_at?:string; subject?:string}> = [];
 let unreadNotifications = 0;
@@ -281,7 +268,17 @@ const toArabicPermitStatus = (value: string): PermitStatus => ({
 
 async function loadOperationalData(): Promise<void> {
   if (getUser()?.role === 'accountant') { operationalDataLoaded = true; operationalLoadFailures = 0; return; }
-  if (operationalDataLoading) return;
+  // Concurrent callers await the same refresh instead of silently returning stale data.
+  if (operationalLoadPromise) return operationalLoadPromise;
+  operationalLoadPromise = performOperationalDataLoad();
+  try {
+    await operationalLoadPromise;
+  } finally {
+    operationalLoadPromise = null;
+  }
+}
+
+async function performOperationalDataLoad(): Promise<void> {
   operationalDataLoading = true;
   operationalLoadFailures = 0;
   const syncStatus = document.getElementById('data-sync-status');
@@ -306,14 +303,9 @@ async function loadOperationalData(): Promise<void> {
     (window as any).__customsPaidShipments = new Set((customsInvoiceRows || []).filter((x:any)=>x.status==='Paid' && Number(x.balance)===0).map((x:any)=>String(x.shipment_number)));
     detailedShipments = shipmentRows;
     Manifests = cargoRows.map((x: any) => ({
-      id: String(x.tracking_number || x.id), vessel: x.vessel || x.description || '—',
-      voyage: x.voyage || '—', agent: x.agent || x.shipper || '—',
-      customsBroker: x.customs_broker || '—', broker_username: x.broker_username || x.customs_broker || '—', eta: x.eta || x.shipping_date || '', receptionPort: x.reception_port || x.destination || '—',
-      submittedAt: x.submitted_at || '', containers: Number(x.containers ?? x.quantity ?? 0),
-      status: toArabicManifestStatus(String(x.status || 'Pending')),
-      portFeesAmount: x.port_fees_amount == null ? undefined : Number(x.port_fees_amount), portFeesCurrency: x.port_fees_currency || undefined,
-      portFeesPaid: Boolean(x.port_fees_paid), finalReleaseNumber: x.final_release_number || undefined,
-      finalReleasedAt: x.final_released_at || undefined
+      id: String(x.tracking_number || x.id), vessel: x.vessel || '—',
+      voyage: x.voyage || '—', agent: x.agent || '—', eta: x.eta || '', receptionPort: x.reception_port || x.destination || '—',
+      submittedAt: x.submitted_at || '', status: toArabicManifestStatus(String(x.status || 'Pending'))
     }));
     Shipments = cargoRows.map((x: any) => ({ id: String(x.tracking_number || x.id), date: x.shipping_date || x.submitted_at || '', status: x.status === 'Cleared' ? 'تم التخليص' : 'قيد المراجعة' }));
     if (getUser()?.role === 'customs-officer') {
@@ -438,7 +430,7 @@ function renderDashboard(user: SessionUser): string {
     const inspection = Inspections.find(x => x.shipmentId === shipmentNumber);
     const assessment = CustomsAssessments.find(x => x.shipmentId === shipmentNumber);
     const permits = Permits.filter(x => x.shipmentId === shipmentNumber && x.status !== 'مرفوض');
-    const inspectionDone = Boolean(inspection && inspection.result === 'سليم' && inspection.certificateNumber);
+    const inspectionDone = hasCertifiedInspectionForShipment(shipmentNumber, manifestId);
     const assessmentDone = Boolean(assessment && assessment.status === 'تم التقييم');
     const permitsDone = permits.every(x => x.status === 'تمت الموافقة');
     const ready = ['معتمد','إفراج جزئي','تم الإفراج النهائي'].includes(manifest?.status||'') && inspectionDone && assessmentDone && permitsDone;
@@ -451,7 +443,7 @@ function renderDashboard(user: SessionUser): string {
     <tr>
       <td>${escapeHtml(item.id)}</td>
       <td>${escapeHtml(item.vessel)}</td>
-      <td>${item.containers}</td>
+      <td>${detailedShipments.filter((shipment:any) => String(shipment.manifest_id || '') === String(item.id)).reduce((sum:number,x:any)=>sum+Number(x.containers||0),0)}</td>
       <td>
         <span class="status-pill ${statusClass(item.status)}">
           ${item.status}
@@ -982,7 +974,7 @@ function renderDashboard(user: SessionUser): string {
 }
 
 async function loadBrokerDirectory(): Promise<void> {
-  const select = document.getElementById('manifest-broker-select') as HTMLSelectElement | null;
+  const select = document.getElementById('shipment-broker-select') as HTMLSelectElement | null;
   const reassignmentSelect = document.getElementById('broker-reassign-select') as HTMLSelectElement | null;
   if (!select && !reassignmentSelect) return;
   try {
@@ -1000,7 +992,10 @@ function renderShipmentManagementPage(): string {
   return `<div class="page-header"><div><h2>إدارة الشحنات</h2><p class="page-subtitle">يمكن أن يحتوي المانيفست الواحد على عدة شحنات مستقلة.</p></div><button class="primary-btn" data-action="open-shipment-register">عرض سجل الشحنات</button></div>
   <section class="card-box"><form id="shipment-form" class="manifest-form">
     <label>المانيفست<select name="manifestId" required><option value="">اختر مانيفستاً غير معتمد</option>${Manifests.filter(m=>m.status==='قيد المراجعة').map(m=>`<option value="${escapeHtml(m.id)}">${escapeHtml(m.id)} — ${escapeHtml(m.vessel)}</option>`).join('')}</select></label>
-    <p class="form-note full-width">المخلص الجمركي يُحدد مرة واحدة عند تسجيل المانيفست، وتُسند إليه جميع الشحنات التابعة له تلقائياً.</p>
+    <label>المخلص الجمركي المسؤول<select id="shipment-broker-select" name="brokerUserId" required><option value="">جاري تحميل المخلصين...</option></select></label>
+    <label>عدد الحاويات التابعة للشحنة<input name="containers" type="number" min="1" step="1"></label>
+    <label>الشاحن<input name="shipper" placeholder="اسم الشاحن"></label>
+    <label>المستلم<input name="consignee" placeholder="اسم المستلم"></label>
     <label>نوع البضاعة<select name="goodsType" required><option value="">اختر النوع</option><option>أدوية</option><option>أثاث</option><option>أجهزة إلكترونية</option><option>مواد غذائية</option><option>مواد كيميائية</option><option>ملابس ومنسوجات</option><option>معدات وآلات</option><option>مواد بناء</option><option>بضائع عامة</option></select></label>
     <label>وصف البضاعة<input name="goodsDescription" required minlength="2" placeholder="وصف البضاعة"></label>
     <label>رمز HS Code<input value="يُحدد تلقائياً من مرجع التعريفة" readonly disabled></label>
@@ -1129,10 +1124,10 @@ function renderInspectionsTable(): string {
 function renderManifestRegisterPage(): string {
   const visible = manifestStatusFilter === 'all' ? Manifests : Manifests.filter(x=>x.status===manifestStatusFilter);
   const canApproveManifest = ['port', 'admin'].includes(String(getUser()?.role || '').toLowerCase());
-  const rows = visible.map(item => { const related=detailedShipments.filter((x:any)=>String(x.manifest_id)===item.id); const paid=related.filter((x:any)=>x.port_fees_paid).length; const approveAction = canApproveManifest && item.status === 'قيد المراجعة' ? `<button class="status-btn" data-action="approve-manifest" data-manifest="${escapeHtml(item.id)}">اعتماد المانيفست</button>` : item.status === 'معتمد' ? 'تم الاعتماد' : '—'; return `<tr><td><button class="text-link-btn" data-action="manifest-details" data-manifest="${escapeHtml(item.id)}">${escapeHtml(item.id)}</button></td><td>${escapeHtml(item.vessel)}</td><td>${escapeHtml(item.voyage)}</td><td>${escapeHtml(item.agent)}</td><td>${escapeHtml(item.broker_username || item.customsBroker || '—')}</td><td>${escapeHtml(item.eta)}</td><td>${escapeHtml(item.receptionPort)}</td><td>${item.containers}</td><td><span class="status-pill ${statusClass(item.status)}">${item.status}</span></td><td>${approveAction}</td><td>${related.length ? `${paid} من ${related.length} شحنة سددت رسوم الميناء` : 'لا توجد شحنات بعد'}</td><td>${related.length ? `${related.filter((x:any)=>Boolean(x.final_release_number)).length} من ${related.length} شحنة صدر لها إفراج جمركي` : 'لا توجد شحنات بعد'}</td></tr>`; }).join('');
+  const rows = visible.map(item => { const related=detailedShipments.filter((x:any)=>String(x.manifest_id)===item.id); const paid=related.filter((x:any)=>x.port_fees_paid).length; const approveAction = canApproveManifest && item.status === 'قيد المراجعة' ? `<button class="status-btn" data-action="approve-manifest" data-manifest="${escapeHtml(item.id)}">اعتماد المانيفست</button>` : item.status === 'معتمد' ? 'تم الاعتماد' : '—'; return `<tr><td><button class="text-link-btn" data-action="manifest-details" data-manifest="${escapeHtml(item.id)}">${escapeHtml(item.id)}</button></td><td>${escapeHtml(item.vessel)}</td><td>${escapeHtml(item.voyage)}</td><td>${escapeHtml(item.agent)}</td><td>${related.length ? escapeHtml([...new Set(related.map((x:any)=>x.assigned_broker_username).filter(Boolean))].join('، ') || '—') : '—'}</td><td>${escapeHtml(item.eta)}</td><td>${escapeHtml(item.receptionPort)}</td><td>${related.reduce((sum:number,x:any)=>sum+Number(x.containers||0),0)}</td><td><span class="status-pill ${statusClass(item.status)}">${item.status}</span></td><td>${approveAction}</td><td>${related.length ? `${paid} من ${related.length} شحنة سددت رسوم الميناء` : 'لا توجد شحنات بعد'}</td><td>${related.length ? `${related.filter((x:any)=>Boolean(x.final_release_number)).length} من ${related.length} شحنة صدر لها إفراج جمركي` : 'لا توجد شحنات بعد'}</td></tr>`; }).join('');
   return `<div class="page-header"><div><h2>سجل بيانات المانيفست</h2><p class="page-subtitle">اختاري حالة المانيفست لعرض السجلات المطابقة فقط.</p></div><button class="secondary-btn" data-action="back-to-manifest">العودة لتسجيل مانيفست</button></div>
   <div class="record-status-tabs"><button data-action="manifest-filter" data-filter="all" class="${manifestStatusFilter==='all'?'active':''}">الكل (${Manifests.length})</button><button data-action="manifest-filter" data-filter="قيد المراجعة" class="${manifestStatusFilter==='قيد المراجعة'?'active':''}">قيد المراجعة (${Manifests.filter(x=>x.status==='قيد المراجعة').length})</button><button data-action="manifest-filter" data-filter="معتمد" class="${manifestStatusFilter==='معتمد'?'active':''}">معتمد (${Manifests.filter(x=>x.status==='معتمد').length})</button><button data-action="manifest-filter" data-filter="إفراج جزئي" class="${manifestStatusFilter==='إفراج جزئي'?'active':''}">إفراج جزئي (${Manifests.filter(x=>x.status==='إفراج جزئي').length})</button><button data-action="manifest-filter" data-filter="تم الإفراج النهائي" class="${manifestStatusFilter==='تم الإفراج النهائي'?'active':''}">تم الإفراج النهائي (${Manifests.filter(x=>x.status==='تم الإفراج النهائي').length})</button></div>
-  <section class="card-box"><div class="table-wrap"><table><thead><tr><th>رقم المانيفست</th><th>السفينة</th><th>الرحلة</th><th>الوكيل الملاحي</th><th>المخلص</th><th>الوصول المتوقع</th><th>ميناء الاستقبال</th><th>الحاويات</th><th>الحالة</th><th>إجراء الاعتماد</th><th>رسوم الميناء</th><th>حالة خروج الشحنة</th></tr></thead><tbody>${rows||'<tr><td colspan="12">لا توجد مانيفستات في الحالة المحددة.</td></tr>'}</tbody></table></div></section>`;
+  <section class="card-box"><div class="table-wrap"><table><thead><tr><th>رقم المانيفست</th><th>السفينة</th><th>الرحلة</th><th>الوكيل الملاحي</th><th>المخلصون حسب الشحنات</th><th>الوصول المتوقع</th><th>ميناء الاستقبال</th><th>إجمالي الحاويات</th><th>الحالة</th><th>إجراء الاعتماد</th><th>سداد رسوم الشحنات</th><th>الإفراج عن الشحنات</th></tr></thead><tbody>${rows||'<tr><td colspan="12">لا توجد مانيفستات في الحالة المحددة.</td></tr>'}</tbody></table></div></section>`;
 }
 
 function renderInspectionRegisterPage(): string {
@@ -1244,10 +1239,6 @@ function renderManifestsTable(): string {
           <input name="agent" placeholder="اسم الوكالة الملاحية" required>
         </label>
 
-        <label>المخلص الجمركي
-          <select id="manifest-broker-select" name="brokerUserId" required><option value="">جاري تحميل المخلصين...</option></select>
-        </label>
-
         <label>تاريخ ووقت الوصول المتوقع
           <input name="eta" type="datetime-local" required>
         </label>
@@ -1258,10 +1249,6 @@ function renderManifestsTable(): string {
 
         <label>تاريخ تقديم المانيفست
           <input name="submittedAt" type="date" required>
-        </label>
-
-        <label>عدد الحاويات
-          <input name="containers" type="number" min="1" required>
         </label>
 
         <button type="submit" class="add-btn">
@@ -1806,9 +1793,18 @@ function startInactivityMonitor(): void {
     else if (idle < INACTIVITY_MS - WARNING_MS && Date.now() - lastTokenRefresh >= 10 * 60 * 1000 && !tokenRefreshInProgress) {
       tokenRefreshInProgress = true;
       void api.post('/auth/refresh').then(response => {
-        if (response.data?.access_token) localStorage.setItem('auth_token', response.data.access_token);
+        if (!response.data?.access_token) throw new Error('Refresh response did not include an access token');
+        localStorage.setItem('auth_token', response.data.access_token);
         lastTokenRefresh = Date.now();
-      }).catch(() => performLogout('expired')).finally(() => { tokenRefreshInProgress = false; });
+      }).catch((error:any) => {
+        if ([401, 403].includes(Number(error?.response?.status))) {
+          performLogout('expired');
+        } else {
+          // Keep the session on temporary network/service failures and retry in about one minute.
+          console.warn('Session refresh temporarily failed; keeping the current session.', error);
+          lastTokenRefresh = Date.now() - 9 * 60 * 1000;
+        }
+      }).finally(() => { tokenRefreshInProgress = false; });
     }
   }, 5000);
 }
@@ -1924,7 +1920,7 @@ document.getElementById('login-form')?.addEventListener('submit', async (event) 
   event.preventDefault();
 
   const input = (document.getElementById('username') as HTMLInputElement)
-    .value.trim().toLowerCase();
+    .value.trim();
 
   const password = (document.getElementById('password') as HTMLInputElement)
     .value;
@@ -1946,8 +1942,11 @@ document.getElementById('login-form')?.addEventListener('submit', async (event) 
     // تحويل الصلاحية إلى صيغة الفرونت إند
     const role = mapBackendRole(data.role);
 
+    if (!data.access_token || !data.username) {
+      throw new Error('استجابة تسجيل الدخول لا تحتوي على رمز الدخول أو اسم المستخدم.');
+    }
     if (!role) {
-      throw new Error('Unknown user role');
+      throw new Error(`الصلاحية المسجلة للحساب غير معروفة: ${String(data.role || 'غير محددة')}`);
     }
 
     if (error) error.style.display = 'none';
@@ -1981,9 +1980,15 @@ document.getElementById('login-form')?.addEventListener('submit', async (event) 
     window.history.pushState({}, '', firstPage);
     router();
 
-  } catch (err) {
+  } catch (err: any) {
     if (error) {
-      error.textContent = 'اسم المستخدم أو كلمة المرور غير صحيحة أو تعذر الاتصال بالسيرفر';
+      const serverDetail = err?.response?.data?.detail;
+      const message = err?.message;
+      error.textContent = typeof serverDetail === 'string'
+        ? serverDetail
+        : (typeof message === 'string' && message !== 'Request failed with status code 401'
+          ? message
+          : 'اسم المستخدم أو كلمة المرور غير صحيحة، أو خدمة المصادقة غير متاحة.');
       error.style.display = 'block';
     }
 
@@ -2247,18 +2252,13 @@ document.addEventListener('submit', async (event) => {
       alert(response.data?.data?.status === 'PendingVerification' ? 'تم تسجيل الدفع الإلكتروني بانتظار التحقق من وصول المبلغ.' : 'تم تسجيل الدفع النقدي.'); form.reset(); void loadFinancePageData(); return;
     }
     if (formId === 'manifest-form') {
-      const containers = Number(value('containers'));
-      if (!Number.isInteger(containers) || containers < 1) throw new Error('أدخل عدد حاويات صحيحاً أكبر من صفر.');
       const submittedDate = value('submittedAt'); const etaDate = value('eta').slice(0,10);
       if (!submittedDate || !etaDate || submittedDate >= etaDate) throw new Error('يجب أن يكون تاريخ تقديم المانيفست قبل تاريخ الوصول المتوقع.');
-      const brokerSelect = document.getElementById('manifest-broker-select') as HTMLSelectElement;
-      const selectedBrokerName = brokerSelect?.selectedOptions?.[0]?.textContent?.split(' — ')[0] || '';
       const response = await api.post('/cargo/', {
         tracking_number: `MAN-${new Date().getFullYear()}-${Date.now().toString().slice(-6)}`,
         vessel: value('vessel'), voyage: value('voyage'), agent: value('agent'),
-        broker_user_id: Number(value('brokerUserId')), customs_broker: selectedBrokerName, eta: value('eta'), reception_port: value('receptionPort'), destination: value('receptionPort'), submitted_at: value('submittedAt'),
-        containers, description: value('vessel'), quantity: containers, shipping_date: value('submittedAt'), status: 'Pending'
-      });
+        eta: value('eta'), reception_port: value('receptionPort'), destination: value('receptionPort'), submitted_at: value('submittedAt'), status: 'Pending'
+      }, { headers: requireAuthHeaders() });
       await loadOperationalData();
       logActivity('إضافة مانيفست', `تم إنشاء المانيفست ${response.data?.tracking_number || response.data?.id}`);
       alert(`تم حفظ المانيفست في قاعدة البيانات.\nرقم المانيفست: ${response.data?.tracking_number || response.data?.id}`);
@@ -2269,13 +2269,22 @@ document.addEventListener('submit', async (event) => {
       if (!Manifests.some(x => x.id === manifestId)) throw new Error('اختر مانيفستاً موجوداً.');
       const quantity = Number(value('quantity'));
       if (!Number.isInteger(quantity) || quantity <= 0) throw new Error('أدخل كمية صحيحة أكبر من صفر.');
+      const brokerUserId = Number(value('brokerUserId'));
+      const containersValue = value('containers');
+      if (!brokerUserId) throw new Error('اختاري المخلص الجمركي المسؤول عن هذه الشحنة.');
+      if (containersValue && (!Number.isInteger(Number(containersValue)) || Number(containersValue) <= 0)) throw new Error('أدخلي عدد حاويات صحيحاً للشحنة.');
       await api.post(`/cargo/${encodeURIComponent(manifestId)}/shipments`, {
         goods_description: value('goodsDescription'), goods_type: value('goodsType'), commodity: value('goodsType'),
+        shipper: value('shipper') || null, consignee: value('consignee') || null,
+        broker_user_id: Number(value('brokerUserId')), containers: value('containers') ? Number(value('containers')) : null,
         quantity, quantity_unit: value('quantityUnit') || 'عدد',
         weight: value('weight') ? Number(value('weight')) : null, weight_unit: value('weightUnit') || 'كجم',
         goods_value: value('goodsValue') ? Number(value('goodsValue')) : null,
         currency: value('currency') || 'USD'
-      });
+      }, { headers: requireAuthHeaders() });
+      // Wait for any refresh that started before the POST, then fetch again so the new row is included.
+      if (operationalLoadPromise) await operationalLoadPromise;
+      operationalDataLoaded = false;
       await loadOperationalData();
       logActivity('إضافة شحنة', `تمت إضافة شحنة إلى المانيفست ${manifestId}`);
       alert('تم حفظ الشحنة وربطها بالمانيفست بنجاح.');
@@ -2431,7 +2440,7 @@ if (target.dataset.action === 'edit-report-note') {
 if (target.dataset.action === 'generate-auto-report') {
   const user = getUser();
   const title = `تقرير حالة النظام - ${new Date().toLocaleString('ar')}`;
-  const summary = `عدد المنافيست: ${Manifests.length}\nعدد المعاينات: ${Inspections.length}\nعدد التصاريح: ${Permits.length}\nعدد تصاريح الخروج: ${ExitPermits.length}\nعدد الشحنات المفرج عنها: ${Manifests.filter(x => Boolean(x.finalReleaseNumber)).length}`;
+  const summary = `عدد المنافيست: ${Manifests.length}\nعدد المعاينات: ${Inspections.length}\nعدد التصاريح: ${Permits.length}\nعدد تصاريح الخروج: ${ExitPermits.length}\nعدد الشحنات المفرج عنها: ${detailedShipments.filter((x:any) => Boolean(x.final_release_number)).length}`;
   try { await api.post('/reports/', {report_title:title, generated_by:user?.username || 'system', report_type:'SystemOperations', summary_data:summary, note:''}); await loadOperationalData(); router(); } catch (error:any) { alert(error?.response?.data?.detail || 'تعذر إنشاء التقرير الآلي'); }
   return;
 }
@@ -2523,7 +2532,7 @@ if (target.dataset.action === 'toggle-backend-user') {
   if (target.dataset.action === 'retry-data-load') { operationalDataLoaded = false; void loadOperationalData().then(() => router()); return; }
   if (target.dataset.action === 'permit-filter') { permitStatusFilter = (target.dataset.filter || 'all') as any; router(); return; }
   if (target.dataset.action === 'retry-permit-upload') { const permitId=target.dataset.permitId||''; const picker=document.createElement('input'); picker.type='file'; picker.accept='.pdf,.png,.jpg,.jpeg,.webp'; picker.onchange=async()=>{ const file=picker.files?.[0]; if(!file) return; if(file.size>10*1024*1024){alert('حجم ملف التصريح يجب ألا يتجاوز 10 ميجابايت.');return;} try{const body=new FormData();body.append('file',file);await api.post(`/customs/permits/${encodeURIComponent(permitId)}/attachment`,body,{headers:{'Content-Type':'multipart/form-data'}});await api.patch(`/customs/permits/${encodeURIComponent(permitId)}/status`,{status:'Approved'});await loadOperationalData();alert('تم رفع المستند واعتماد التصريح.');router();}catch(error:any){alert(error?.response?.data?.detail||'تعذر رفع مستند التصريح.');}}; picker.click(); return; }
-  if (target.dataset.action === 'open-shipment-register') { window.history.pushState({}, '', '/shipment-register'); router(); return; }
+  if (target.dataset.action === 'open-shipment-register') { operationalDataLoaded = false; await loadOperationalData(); window.history.pushState({}, '', '/shipment-register'); router(); return; }
   if (target.dataset.action === 'open-manifest-register') { window.history.pushState({}, '', '/manifest-register'); router(); return; }
   if (target.dataset.action === 'open-inspection-register') { window.history.pushState({}, '', '/inspection-register'); router(); return; }
   if (target.dataset.action === 'back-to-manifest') { window.history.pushState({}, '', '/manifest'); router(); return; }
@@ -2827,9 +2836,5 @@ router();
 // Refresh operational records periodically; background polling does not reset inactivity timer.
 window.setInterval(() => { if (getUser() && !operationalDataLoading) { const active = document.activeElement as HTMLElement | null; const editing = !!active && ['INPUT', 'TEXTAREA', 'SELECT'].includes(active.tagName); const modalOpen = Array.from(document.querySelectorAll<HTMLElement>('.modal-overlay')).some(el => getComputedStyle(el).display !== 'none'); operationalDataLoaded = false; void loadOperationalData().then(() => { updateNotificationBadge(); if (!editing && !modalOpen) router(); }); } }, 5000);
 
-// Sliding JWT renewal while the user is actively interacting; background polling alone never renews it.
-window.setInterval(async () => {
-  if (!getUser() || Date.now() - lastUserActivity > 10 * 60 * 1000) return;
-  try { const refreshed = await api.post('/auth/refresh'); if (refreshed.data?.access_token) localStorage.setItem('auth_token', refreshed.data.access_token); }
-  catch { performLogout('timeout'); }
-}, 10 * 60 * 1000);
+// JWT renewal is handled only by startInactivityMonitor to avoid concurrent refresh requests.
+
