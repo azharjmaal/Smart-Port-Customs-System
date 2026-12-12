@@ -33,25 +33,12 @@ function mapBackendRole(role: string): Role | null {
 }
 
 // الاتصال المركزي بالـ Backend
-const API_BASE_URL = (
-  import.meta.env.VITE_API_BASE_URL ||
-  (import.meta.env.PROD
-    ? 'https://smartport-api-gateway.onrender.com'
-    : 'http://localhost:8080')
-).replace(/\/$/, '');
-
+const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || (import.meta.env.PROD ? 'https://smartport-api-gateway.onrender.com' : 'http://localhost:8080')).replace(/\/$/, '');
 const api = axios.create({
   baseURL: API_BASE_URL,
-<<<<<<< HEAD
   // Long enough for a sleeping free-plan server to wake up (about a minute).
   timeout: 120000,
   headers: { Accept: 'application/json' }
-=======
-  timeout: 30000,
-  headers: {
-    Accept: 'application/json'
-  }
->>>>>>> 0cf3a160f199b748273824cff83a11825b210fe7
 });
 
 // إرسال التوكن تلقائياً مع الطلبات
@@ -62,19 +49,11 @@ api.interceptors.request.use((config) => {
     if (typeof (config.headers as any)?.set === 'function') {
       (config.headers as any).set('Authorization', `Bearer ${token}`);
     } else {
-<<<<<<< HEAD
       (config.headers as any) = { ...(config.headers as any || {}), Authorization: `Bearer ${token}` };
-=======
-          (config.headers as any) = {
-        ...(config.headers as any || {}),
-        Authorization: `Bearer ${token}`
-      };
->>>>>>> 0cf3a160f199b748273824cff83a11825b210fe7
     }
   }
   return config;
 });
-<<<<<<< HEAD
 
 // Attachment links point at the API and need the token, so fetch them instead of navigating.
 document.addEventListener('click', async (event) => {
@@ -94,11 +73,6 @@ document.addEventListener('click', async (event) => {
 });
 
 // Do not erase the browser session on arbitrary API 401 responses; the controlled refresh flow handles expiry.
-=======
-
-// Do not erase the browser session on arbitrary API 401 responses;
-// the controlled refresh flow handles expiry.
->>>>>>> 0cf3a160f199b748273824cff83a11825b210fe7
 
 function requireAuthHeaders(): Record<string, string> {
   const token = localStorage.getItem('auth_token');
