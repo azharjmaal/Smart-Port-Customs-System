@@ -1,0 +1,14 @@
+fastapi
+uvicorn[standard]
+httpx
+python-jose[cryptography]
+sqlalchemy
+psycopg[binary]
+pydantic[email]
+passlib[bcrypt]
+bcrypt==4.0.1
+pymongo
+PyJWT
+requests
+python-multipart
+tzdata
