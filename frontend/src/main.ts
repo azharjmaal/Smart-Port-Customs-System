@@ -54,7 +54,7 @@ api.interceptors.request.use((config) => {
     if (typeof (config.headers as any)?.set === 'function') {
       (config.headers as any).set('Authorization', `Bearer ${token}`);
     } else {
-      (config.headers as any) = {
+          (config.headers as any) = {
         ...(config.headers as any || {}),
         Authorization: `Bearer ${token}`
       };
@@ -62,20 +62,9 @@ api.interceptors.request.use((config) => {
   }
   return config;
 });
-<<<<<<< HEAD
 
-// Do not erase the browser session on arbitrary API 401 responses; the controlled refresh flow handles expiry.
-=======
-api.interceptors.response.use((response) => response, (error) => {
-  if (error?.response?.status === 401 && localStorage.getItem('auth_user')) {
-    localStorage.removeItem('auth_user');
-    localStorage.removeItem('auth_token');
-    window.history.replaceState({}, '', '/');
-    router();
-  }
-  return Promise.reject(error);
-});
->>>>>>> 5995a686ca03da73b3423214e55e83740987cf6b
+// Do not erase the browser session on arbitrary API 401 responses;
+// the controlled refresh flow handles expiry.
 
 function requireAuthHeaders(): Record<string, string> {
   const token = localStorage.getItem('auth_token');
