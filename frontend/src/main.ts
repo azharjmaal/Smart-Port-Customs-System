@@ -33,7 +33,12 @@ function mapBackendRole(role: string): Role | null {
 }
 
 // الاتصال المركزي بالـ Backend
-const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || (import.meta.env.PROD ? 'https://smartport-api-gateway.onrender.com' : 'http://localhost:8080')).replace(/\/$/, '');
+const API_BASE_URL = (
+  import.meta.env.VITE_API_BASE_URL ||
+  (import.meta.env.PROD
+    ? 'https://smartport-api-gateway.onrender.com'
+    : 'http://localhost:8080')
+).replace(/\/$/, '');
 const api = axios.create({
   baseURL: API_BASE_URL,
   // Long enough for a sleeping free-plan server to wake up (about a minute).
@@ -79,7 +84,6 @@ function requireAuthHeaders(): Record<string, string> {
   if (!token) throw new Error('انتهت جلسة الدخول أو لم يتم تحميل رمز المصادقة. سجّلي الدخول مجدداً ثم أعيدي المحاولة.');
   return { Authorization: `Bearer ${token}` };
 }
-
 // سجل نشاط المستخدمين
 interface ActivityLog {
   id: string;
