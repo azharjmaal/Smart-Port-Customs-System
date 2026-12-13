@@ -4,7 +4,7 @@ from typing import Literal, Optional
 
 class UserModel(BaseModel):
     username: str
-    email: EmailStr  # يمكنكِ استخدام str إذا لم يكن email-validator مثبتاً
+    email: EmailStr 
     password: str
     department: str = "غير محدد"
 
