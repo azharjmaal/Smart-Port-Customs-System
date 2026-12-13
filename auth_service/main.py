@@ -1,7 +1,7 @@
 from fastapi import FastAPI, HTTPException, status, Depends
 from pydantic import BaseModel, EmailStr
 from typing import List, Optional, Literal
-from database import Base, engine, get_db # استيراد مجموعة MongoDB الخاصة بالمستخدمين
+from database import Base, engine, get_db 
 import os
 import models
 from datetime import datetime, timedelta, timezone
@@ -137,16 +137,16 @@ def require_admin(
         )
     return current_user
 
-# نموذج البيانات (Pydantic Model) لتسجيل مستخدم جديد
+# نموذج البيانات لتسجيل مستخدم جديد
 class UserModel(BaseModel):
     username: str
     email: EmailStr
-    password: str  # (ملاحظة: للتوضيح والمشروع حالياً، ويُفضل تشفيره لاحقاً)
+    password: str  
     role: str = "Inspector"  # مثل: Admin, Inspector, CustomsOfficer
 class LoginModel(BaseModel):
     username: str
     password: str
-#تحديد البيانات المطلوبة لما نغيّر حالة حساب المستخدم (تفعيل أو تعطيل
+#تحديد البيانات المطلوبة لما نغير حالة حساب المستخدم 
 class UserStatusUpdate(BaseModel):
     is_active: bool
 
@@ -160,10 +160,10 @@ class ProfileUpdateModel(BaseModel):
 def auth_root():
     return {"message": "Auth Service is running and connected to PostgresqlDB (auth_db)"}
 
-# 1.تسجيل مستخدم جديد
+# تسجيل مستخدم جديد
 @app.post("/auth/register", status_code=status.HTTP_201_CREATED)
 def register_user(user_in: UserModel, db: Session = Depends(get_db)):
-    # 1. التأكد من عدم تكرار اسم المستخدم في PostgreSQL
+    # 1.  التأكد من عدم تكرار اسم المستخدم في قاعدة البيانات
     existing_user = db.query(User).filter((User.username == user_in.username) | (User.email == user_in.email)
     ).first()
     if existing_user:
@@ -180,7 +180,7 @@ def register_user(user_in: UserModel, db: Session = Depends(get_db)):
     username=user_in.username,
     email=user_in.email,
     hashed_password=hashed_pw,
-    role="CustomsOfficer",  # دور افتراضي آمن ولا يُؤخذ من طلب التسجيل العام
+    role="CustomsOfficer",  
     department=user_in.department,
     is_active=True,
     )
@@ -203,7 +203,7 @@ def register_user(user_in: UserModel, db: Session = Depends(get_db)):
         "data": user_data,
     }
 
-# 2.حذف مستخدم 
+# حذف مستخدم 
 
 @app.delete("/auth/users/{user_id}")
 def delete_user(
@@ -240,7 +240,7 @@ def delete_user(
     db.commit()
 
     return {"message": "User deleted successfully", "user_id": user_id}
-# 3. تسجيل الدخول
+# تسجيل الدخول
 @app.post("/auth/refresh")
 def refresh_access_token(current_user: User = Depends(get_current_user)):
     if not current_user.is_active:
@@ -492,7 +492,7 @@ def update_user_role(
     if target_user.username == os.getenv("FIRST_ADMIN_USERNAME"):
         raise HTTPException(status_code=403, detail="The primary administrator account is protected")
 
-    # منع تنزيل آخر حساب Admin في النظام
+    # منع تنزيل حساب Admin اخر  في النظام
     if target_user.role == "Admin" and role_in.role != "Admin":
         admin_count = db.query(User).filter(User.role == "Admin").count()
         if admin_count <= 1:
