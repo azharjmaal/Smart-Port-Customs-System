@@ -2,7 +2,7 @@ from sqlalchemy.orm import Session
 from fastapi import FastAPI, HTTPException, status, Depends,Header, File, UploadFile
 from pydantic import BaseModel, Field
 from typing import List, Optional
-from database import db as mongo_db, customs_collection, remove_legacy_default_tariffs, calculate_customs_charges, get_db, engine, assessments_collection, permits_collection, finance_invoices_collection, finance_payments_collection, deposits_collection, port_charges_collection, customs_invoices_collection, customs_payments_collection # استيراد مجموعة MongoDB الخاصة بالجمارك
+from database import db as mongo_db, customs_collection, remove_legacy_default_tariffs, calculate_customs_charges, get_db, engine, assessments_collection, permits_collection, finance_invoices_collection, finance_payments_collection, deposits_collection, port_charges_collection, customs_invoices_collection, customs_payments_collection  
 from bson import ObjectId
 from bson.errors import InvalidId
 from models import AssessmentUpdateModel, ExitPermit, Declaration
@@ -35,7 +35,6 @@ app = FastAPI(title="Port Customs Service")
 def on_startup():
   remove_legacy_default_tariffs()
   models.Base.metadata.create_all(bind=engine)
-  # Customs records are shipment-scoped, not manifest-scoped. Remove the old
   # unique manifest index because one manifest may contain many shipments.
   try:
     customs_collection.drop_index("manifest_id_1")
